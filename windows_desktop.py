@@ -2382,6 +2382,53 @@ async def press_key(key: str | None = None, modifiers: list[str] | None = None, 
     return f'Pressed {key or "+".join(keys)}.'
 
 
+def single_key(name: str) -> tuple[int, int]:
+    key = key_name(name)
+    if key in MODIFIERS:
+        return MODIFIERS[key], int(key == 'win')
+    code = KEYS.get(key)
+    if code is None:
+        raise ValueError(f'Unsupported key: {name}. Try letters, numbers, Enter, Tab, arrows, '
+                         'function keys, or Ctrl, Alt, Shift, Win.')
+    flags = 0x0001 if 0x21 <= code <= 0x2E or key in {'menu', 'kp_enter'} else 0
+    return code, flags
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def key_down(key: str) -> str:
+    """Hold one key down until key_up is called. Use for holding W to walk or Ctrl to select many items."""
+    code, flags = single_key(key)
+    highlight(user32.GetForegroundWindow())
+    send([key_event(code, flags=flags)])
+    return f'Holding {key}. Call key_up to release it.'
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def key_up(key: str) -> str:
+    """Release a key that was held with key_down."""
+    code, flags = single_key(key)
+    send([key_event(code, flags=flags | 0x0002)], releasing=True)
+    return f'Released {key}.'
+
+
+MEDIA_KEYS = {'play_pause': 0xB3, 'next': 0xB0, 'prev': 0xB1,
+              'volume_up': 0xAF, 'volume_down': 0xAE, 'mute': 0xAD}
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def media_key(key: Literal['play_pause', 'next', 'prev', 'volume_up', 'volume_down', 'mute']) -> str:
+    """Press a media or volume key: play_pause, next, prev, volume_up, volume_down, or mute."""
+    code = MEDIA_KEYS[key]
+    send([key_event(code, flags=0x0001), key_event(code, flags=0x0003)])
+    return f'Pressed media key {key}.'
+
+
 class PointAction(BaseModel):
     x: int
     y: int

@@ -262,6 +262,34 @@ class RecentFilesTests(Base):
             self.assertIn('report.docx', lines[0])
 
 
+class HoldKeyTests(Base):
+    async def test_key_down_and_up_send_single_events(self):
+        with patch.object(desktop, 'send') as send:
+            self.assertIn('Holding', await desktop.key_down('w'))
+            down = send.call_args.args[0][0]
+            self.assertEqual((down.payload.key.key, down.payload.key.flags), (ord('W'), 0))
+            self.assertIn('Released', await desktop.key_up('w'))
+            up = send.call_args.args[0][0]
+            self.assertEqual((up.payload.key.key, up.payload.key.flags), (ord('W'), 0x0002))
+            self.assertTrue(send.call_args.kwargs.get('releasing'))
+            await desktop.key_down('ctrl')
+            self.assertEqual(send.call_args.args[0][0].payload.key.key, 0x11)
+
+    async def test_unknown_key_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Unsupported key'):
+            await desktop.key_down('banana')
+
+
+class MediaKeyTests(Base):
+    async def test_media_keys(self):
+        with patch.object(desktop, 'send') as send:
+            for name, code in desktop.MEDIA_KEYS.items():
+                self.assertIn(name, await desktop.media_key(name))
+                events = send.call_args.args[0]
+                self.assertEqual([e.payload.key.key for e in events], [code, code])
+                self.assertEqual([e.payload.key.flags for e in events], [0x0001, 0x0003])
+
+
 class BrowserTabTests(Base):
     async def test_tab_shortcuts(self):
         for browser, exe, klass, label in (('firefox', 'firefox.exe', 'MozillaWindowClass', 'Firefox'),
