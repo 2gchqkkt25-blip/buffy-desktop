@@ -1,0 +1,245 @@
+"""Checks for the new Buffy Desktop features (browsers, windows, monitors, office, macros, plugins)."""
+
+import asyncio
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+import types
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from PIL import Image
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+import clipboard_state
+import office
+import plugins
+import windows_desktop as desktop
+
+
+async def fake_grab(bbox=None):
+    return Image.new('RGB', (800, 600))
+
+
+class Base(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.enterContext(patch.object(desktop, 'start_indicator'))
+        self.enterContext(patch.object(desktop, 'highlight'))
+        self.enterContext(patch.object(desktop, '_desktop_lock', asyncio.Lock()))
+        self.enterContext(patch.object(desktop, 'paused', return_value=False))
+        self.enterContext(patch.object(desktop, 'desktop_is_locked', return_value=False))
+
+
+class WindowTests(Base):
+    async def test_window_management_actions(self):
+        with (patch.object(desktop, 'visible_windows', return_value=[(5, 'My App')]),
+              patch.object(desktop.win32gui, 'ShowWindow') as show,
+              patch.object(desktop.win32gui, 'PostMessage') as post,
+              patch.object(desktop.win32gui, 'IsIconic', return_value=False),
+              patch.object(desktop.win32gui, 'SetWindowPos') as setpos,
+              patch.object(desktop.win32gui, 'GetWindowRect', return_value=(10, 20, 810, 620))):
+            self.assertIn('Minimized', await desktop.minimize_window('My App'))
+            self.assertIn('Maximized', await desktop.maximize_window('My App'))
+            self.assertIn('Restored', await desktop.restore_window('My App'))
+            self.assertIn('close request', await desktop.close_window('My App'))
+            self.assertIn('800 x 600', await desktop.resize_window('My App', 800, 600))
+            self.assertEqual(show.call_count, 3)
+            post.assert_called_once()
+            setpos.assert_called_once()
+
+    async def test_missing_or_duplicate_window_is_rejected(self):
+        with patch.object(desktop, 'visible_windows', return_value=[]):
+            with self.assertRaisesRegex(ValueError, 'Found 0 windows'):
+                await desktop.minimize_window('Missing')
+        with patch.object(desktop, 'visible_windows', return_value=[(5, 'Same'), (6, 'Same')]):
+            with self.assertRaisesRegex(ValueError, 'Found 2 windows'):
+                await desktop.close_window('Same')
+
+
+class ClipboardHistoryTests(unittest.TestCase):
+    def test_history_is_bounded_and_newest_first(self):
+        state = clipboard_state.ClipboardState(history_limit=3)
+        for index in range(4):
+            state.store(f'value {index}', 'test')
+        history = state.history(10)
+        self.assertEqual([text for text, _when, _source in history],
+                         ['value 3', 'value 2', 'value 1'])
+        self.assertEqual(len(state.history(2)), 2)
+
+
+class PluginTests(unittest.TestCase):
+    def test_plugins_load_tools_and_report_errors(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            plugin_dir = root / 'plugins'
+            plugin_dir.mkdir()
+            (plugin_dir / 'good.py').write_text(
+                'def register(server):\n    @server.tool()\n    async def hello() -> str:\n        return "hi"\n',
+                encoding='utf-8')
+            (plugin_dir / 'no_register.py').write_text('VALUE = 1\n', encoding='utf-8')
+            (plugin_dir / 'bad.py').write_text('raise RuntimeError("boom")\n', encoding='utf-8')
+
+            class FakeServer:
+                def __init__(self):
+                    self.tools = []
+
+                def tool(self):
+                    def decorator(fn):
+                        self.tools.append(fn.__name__)
+                        return fn
+                    return decorator
+
+            server = FakeServer()
+            messages = plugins.load_plugins(server, root)
+            self.assertEqual(server.tools, ['hello'])
+            self.assertTrue(any('good.py: registered' in line for line in messages))
+            self.assertTrue(any('bad.py: failed' in line for line in messages))
+            self.assertTrue(any('no_register.py: no register(server)' in line for line in messages))
+
+    def test_missing_plugins_folder_is_not_created(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertEqual(plugins.load_plugins(object(), root), [])
+            self.assertFalse((root / 'plugins').exists())
+
+
+class WindowMessageTests(unittest.TestCase):
+    def test_validate_frame_names_new_window(self):
+        frame = desktop.WindowFrame('test', 5, (0, 0, 500, 300), (500, 300), time.monotonic() + 10)
+        with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=9),
+              patch.object(desktop.win32gui, 'GetWindowText', return_value='Other App'),
+              patch.object(desktop, 'visible_bounds', return_value=(0, 0, 500, 300))):
+            with self.assertRaisesRegex(RuntimeError, 'Current window: Other App'):
+                desktop.validate_frame(frame)
+
+
+class LockTests(unittest.TestCase):
+    def test_locked_desktop_pauses_and_resumes(self):
+        desktop._locked_paused = False
+        try:
+            with patch.object(desktop, 'paused', return_value=False), \
+                    patch.object(desktop, 'desktop_is_locked', return_value=True):
+                with self.assertRaisesRegex(RuntimeError, 'locked'):
+                    desktop.check_control()
+                self.assertTrue(desktop._locked_paused)
+            with patch.object(desktop, 'paused', return_value=False), \
+                    patch.object(desktop, 'desktop_is_locked', return_value=False):
+                desktop.check_control()
+                self.assertFalse(desktop._locked_paused)
+        finally:
+            desktop._locked_paused = False
+
+
+class InputFixTests(Base):
+    async def test_type_text_uses_clipboard_paste_and_restores(self):
+        with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop.win32gui, 'GetWindowText', return_value='Doc'),
+              patch.object(desktop, 'type_unicode', new_callable=AsyncMock) as typed):
+            result = await desktop.type_text('Buffy test 123', expected_window='Doc')
+        self.assertIn('Typed 14 characters', result)
+        typed.assert_awaited_once_with('Buffy test 123')
+
+    async def test_type_text_accepts_changed_notepad_title_and_reports_mismatch(self):
+        with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop.win32gui, 'GetWindowText', return_value='*Untitled - Notepad'),
+              patch.object(desktop, 'type_unicode', new_callable=AsyncMock)):
+            result = await desktop.type_text('abc', expected_window='Untitled - Notepad')
+            self.assertIn('Typed 3', result)
+        with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop.win32gui, 'GetWindowText', return_value='Other App')):
+            with self.assertRaisesRegex(RuntimeError, "Active window: 'Other App'"):
+                await desktop.type_text('abc', expected_window='Untitled - Notepad')
+
+    async def test_type_unicode_falls_back_to_single_characters(self):
+        with (patch.object(desktop, '_HAS_WINCLIPBOARD', False),
+              patch.object(desktop, 'send') as send):
+            await desktop.type_unicode('ab')
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(''.join(chr(call.args[0][0].payload.key.scan) for call in send.call_args_list), 'ab')
+
+    async def test_desktop_step_action_schema_is_flat(self):
+        tools = {tool.name: tool for tool in await desktop.server.list_tools()}
+        action = tools['desktop_step'].inputSchema['properties']['action']
+        self.assertNotIn('oneOf', action)
+        self.assertEqual(action['type'], 'object')
+        step = desktop._as_action(desktop.StepAction.model_validate({'kind': 'move', 'x': 5, 'y': 6}))
+        self.assertEqual((step.kind, step.x, step.y), ('move', 5, 6))
+        sequence = desktop._as_action(desktop.StepAction.model_validate(
+            {'kind': 'key_sequence', 'actions': [{'kind': 'key', 'key': 'Enter'}]}))
+        self.assertEqual(sequence.actions[0].key, 'Enter')
+
+    async def test_desktop_step_flat_move_runs(self):
+        frame = desktop.WindowFrame('f', 41, (0, 0, 400, 300), (400, 300), time.monotonic() + 10)
+        with (patch.object(desktop, '_latest_frame', frame),
+              patch.object(desktop, 'validate_frame'),
+              patch.object(desktop, 'desktop_point', return_value=(10, 20)),
+              patch.object(desktop, 'move', new_callable=AsyncMock, return_value='Moved') as move,
+              patch.object(desktop, 'capture_window', return_value=[])):
+            result = await desktop.desktop_step('f', desktop.StepAction(kind='move', x=1, y=2))
+        self.assertEqual(result[0].text, 'Moved')
+        move.assert_awaited_once_with(10, 20)
+
+
+class PointerReuseTests(Base):
+    async def test_click_keeps_desktop_preview_for_next_click(self):
+        layout = {76: 0, 77: 0, 78: 800, 79: 600}
+        with (patch.object(desktop, '_latest_frame', None),
+              patch.object(desktop, '_desktop_preview', (400, 300, (0, 0, 800, 600), (0, 0, 800, 600))),
+              patch.object(desktop, '_preview_deadline', time.monotonic() + 60),
+              patch.object(desktop.user32, 'GetSystemMetrics', side_effect=layout.__getitem__),
+              patch.object(desktop.user32, 'MonitorFromPoint', return_value=1),
+              patch.object(desktop.user32, 'WindowFromPoint', return_value=42),
+              patch.object(desktop.user32, 'GetAncestor', return_value=41),
+              patch.object(desktop, 'glide_cursor'),
+              patch.object(desktop, 'send') as send):
+            await desktop.click(100, 100)
+            await desktop.click(110, 110, button='right')
+        self.assertEqual(send.call_count, 2)
+
+    async def test_observe_changes_uses_full_frame_after_zoom(self):
+        image = Image.new('RGB', (200, 150), 'white')
+        bounds = (10, 20, 210, 170)
+        full = desktop.WindowFrame('full', 41, bounds, image.size, time.monotonic() + 10,
+                                   tiles=desktop._fingerprint(image))
+        zoom = desktop.WindowFrame('zoom', 41, bounds, (50, 50), time.monotonic() + 10,
+                                   crop=(10, 20, 110, 120))
+        with (patch.object(desktop, '_latest_frame', zoom),
+              patch.object(desktop, '_latest_full_frame', full),
+              patch.object(desktop, 'validate_frame'),
+              patch.object(desktop, 'grab_screen', side_effect=lambda b: image.copy())):
+            result = await desktop.observe_changes('full', 0)
+        self.assertIn('No visible change', result[0].text)
+
+    async def test_observe_changes_accepts_zoomed_crop(self):
+        image = Image.new('RGB', (200, 150), 'white')
+        bounds = (10, 20, 210, 170)
+        crop = (10, 20, 110, 120)
+        with image.crop((0, 0, 100, 100)) as region_image:
+            crop_tiles = desktop._fingerprint(region_image)
+        zoom = desktop.WindowFrame('zoom', 41, bounds, (50, 50), time.monotonic() + 10,
+                                   crop=crop, crop_tiles=crop_tiles)
+        grab = lambda b: image.crop((b[0] - bounds[0], b[1] - bounds[1],
+                                     b[2] - bounds[0], b[3] - bounds[1]))
+        with (patch.object(desktop, '_latest_frame', zoom),
+              patch.object(desktop, '_latest_full_frame', None),
+              patch.object(desktop, 'validate_frame'),
+              patch.object(desktop, 'grab_screen', side_effect=grab)):
+            same = await desktop.observe_changes('zoom', 0)
+            self.assertIn('No visible change', same[0].text)
+            for y in range(40, 80):
+                for x in range(40, 80):
+                    image.putpixel((x, y), (0, 0, 0))
+            result = await desktop.observe_changes('zoom', 0)
+            fresh = desktop._latest_frame
+        self.assertIn('Changed region only', result[0].text)
+        self.assertEqual(fresh.crop, (10, 20, 110, 120))
+        point = desktop.frame_pixel(fresh, desktop.PointAction(x=0, y=0))
+        self.assertEqual((point.x, point.y), (10, 20))
+        self.assertIsNotNone(fresh.crop_tiles)
+        image.close()
+
+
+if __name__ == '__main__':
+    unittest.main()
