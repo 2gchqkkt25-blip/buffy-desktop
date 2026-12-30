@@ -1,6 +1,14 @@
 mcp==1.30.0
 Pillow==13.0.0
 pywinauto==0.6.9
+pywin32==311
+comtypes==1.5.1
+faster-whisper==1.2.1
+sounddevice==0.5.6
+numpy==2.6.0
 winrt-Windows.Graphics.Imaging==4!10.0.28000.2957
 winrt-Windows.Media.Ocr==4!10.0.28000.2957
 winrt-Windows.Storage.Streams==4!10.0.28000.2957
+# Optional: only needed for serve_http.py (HTTPS reverse-proxy transport)
+starlette==1.11.2
+uvicorn==0.58.0
