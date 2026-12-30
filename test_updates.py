@@ -242,6 +242,107 @@ class LockTests(unittest.TestCase):
             desktop._locked_paused = False
 
 
+class MacroReplayTests(Base):
+    async def test_relative_coords_retarget_after_window_moves(self):
+        from macros import Macro, MacroStep, save_macro
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            macro = Macro(name='demo', steps=[
+                MacroStep(tool='move', args=[10, 20], relative_coords=(0.5, 0.5),
+                          frame_bounds=(0, 0, 100, 100))])
+            save_macro(root, macro)
+            frame = desktop.WindowFrame('f', 41, (300, 300, 500, 500), (200, 200), time.monotonic() + 10)
+            calls = []
+
+            async def fake_move(x, y):
+                calls.append((x, y))
+
+            fake_tool = types.SimpleNamespace(fn=fake_move)
+            with (patch.object(desktop, 'data_root', return_value=root),
+                  patch.object(desktop, '_latest_frame', frame),
+                  patch.object(desktop.server._tool_manager, '_tools', {'move': fake_tool}),
+                  patch.object(desktop.win32gui, 'MessageBox') as box):
+                dry = await desktop.replay_macro('demo', dry_run=True)
+                self.assertIn('relative -> (100, 100)', dry)
+                self.assertNotIn('drifted', dry)
+                box.assert_not_called()
+                done = await desktop.replay_macro('demo')
+                self.assertIn('Replayed all 1', done)
+                box.assert_not_called()
+                self.assertEqual(calls, [(100, 100)])
+
+    async def test_recorded_kwargs_click_retargets(self):
+        from macros import Macro, MacroStep, save_macro
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            macro = Macro(name='kw', steps=[
+                MacroStep(tool='click', args=[], kwargs={'x': 10, 'y': 20, 'button': 'left'},
+                          relative_coords=(0.25, 0.5), frame_bounds=(100, 100, 300, 300))])
+            save_macro(root, macro)
+            frame = desktop.WindowFrame('f', 41, (500, 400, 700, 600), (200, 200), time.monotonic() + 10)
+            calls = []
+
+            async def fake_click(*args, **kwargs):
+                calls.append((args, kwargs))
+
+            fake_tool = types.SimpleNamespace(fn=fake_click)
+            with (patch.object(desktop, 'data_root', return_value=root),
+                  patch.object(desktop, '_latest_frame', frame),
+                  patch.object(desktop.server._tool_manager, '_tools', {'click': fake_tool})):
+                done = await desktop.replay_macro('kw')
+            self.assertIn('Replayed all 1', done)
+            self.assertEqual(calls, [((), {'x': 50, 'y': 100, 'button': 'left'})])
+
+    async def test_absolute_fallback_drift_confirmation(self):
+        from macros import Macro, MacroStep, save_macro
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            macro = Macro(name='abs', steps=[
+                MacroStep(tool='move', args=[10, 20], frame_bounds=(0, 0, 100, 100))])
+            save_macro(root, macro)
+            frame = desktop.WindowFrame('f', 41, (300, 300, 500, 500), (200, 200), time.monotonic() + 10)
+            calls = []
+
+            async def fake_move(x, y):
+                calls.append((x, y))
+
+            fake_tool = types.SimpleNamespace(fn=fake_move)
+            with (patch.object(desktop, 'data_root', return_value=root),
+                  patch.object(desktop, '_latest_frame', frame),
+                  patch.object(desktop.server._tool_manager, '_tools', {'move': fake_tool}),
+                  patch.object(desktop.win32gui, 'MessageBox', return_value=desktop.win32con.IDNO) as box):
+                dry = await desktop.replay_macro('abs', dry_run=True)
+                self.assertIn('window moved', dry)
+                box.assert_not_called()
+                refused = await desktop.replay_macro('abs')
+                self.assertIn('cancelled', refused)
+                self.assertEqual(calls, [])
+                box.assert_called_once()
+                with patch.object(desktop.win32gui, 'MessageBox', return_value=desktop.win32con.IDYES):
+                    done = await desktop.replay_macro('abs')
+                self.assertIn('Replayed all 1', done)
+                self.assertEqual(calls, [(10, 20)])
+                calls.clear()
+                with patch.object(desktop.win32gui, 'MessageBox') as box2:
+                    done = await desktop.replay_macro('abs', confirm=False)
+                box2.assert_not_called()
+                self.assertIn('Replayed all 1', done)
+                self.assertEqual(calls, [(10, 20)])
+
+
+class MacroRecordCoordsTests(unittest.TestCase):
+    def test_record_click_with_keyword_args_saves_relative_coords(self):
+        from macros import Recorder
+        rec = Recorder(name='rec')
+        frame = desktop.WindowFrame('f', 41, (100, 100, 300, 300), (200, 200), time.monotonic() + 10)
+        desktop._record_macro_step(rec, 'click', (), {'x': 50, 'y': 100, 'button': 'left'},
+                                   'Clicked.', frame)
+        step = rec.stop().steps[0]
+        self.assertAlmostEqual(step.relative_coords[0], 0.25)
+        self.assertAlmostEqual(step.relative_coords[1], 0.5)
+        self.assertEqual(tuple(step.frame_bounds), (100, 100, 300, 300))
+
+
 class RecentFilesTests(Base):
     async def test_lists_newest_first(self):
         with TemporaryDirectory() as folder:
@@ -459,6 +560,55 @@ class InputFixTests(Base):
             result = await desktop.desktop_step('f', desktop.StepAction(kind='move', x=1, y=2))
         self.assertEqual(result[0].text, 'Moved')
         move.assert_awaited_once_with(10, 20)
+
+
+class MacroFixTests(Base):
+    async def test_delete_macro_tool_deletes_file(self):
+        from macros import Macro, save_macro
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            save_macro(root, Macro(name='demo'))
+            with patch.object(desktop, 'data_root', return_value=root):
+                result = await desktop.delete_macro('demo')
+            self.assertIn('Deleted macro', result)
+            self.assertFalse((root / 'macros' / 'demo.json').exists())
+
+    async def test_start_recording_is_not_recorded(self):
+        from macros import list_macros
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            desktop._recorder = None
+            try:
+                with (patch.object(desktop, 'data_root', return_value=root),
+                      patch.object(desktop, 'send'),
+                      patch.object(desktop, 'desktop_point', return_value=(1, 1))):
+                    await desktop.start_recording('demo')
+                    await desktop.press_key('End')
+                    await desktop.stop_recording()
+                self.assertEqual(list_macros(root)[0]['steps'], 1)
+                saved = (root / 'macros' / 'demo.json').read_text(encoding='utf-8')
+                self.assertIn('press_key', saved)
+                self.assertNotIn('start_recording', saved)
+            finally:
+                desktop._recorder = None
+
+    async def test_input_tools_write_audit_log(self):
+        from desktop_state import AuditLog
+        import desktop_state
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch.object(desktop_state, 'data_root', return_value=root):
+                log = AuditLog(path=root / 'audit' / 'audit.jsonl')
+                with (patch.object(desktop, '_audit_log', log),
+                      patch.object(desktop, 'send'),
+                      patch.object(desktop, '_privacy_mode', False)):
+                    await desktop.press_key('Enter')
+                    shown = await desktop.audit_show()
+                    verified = await desktop.audit_verify()
+                log.close()
+            self.assertIn('input_action', shown)
+            self.assertIn('press_key', shown)
+            self.assertIn('OK: all 1 entries verified', verified)
 
 
 class BrowserZenTests(Base):

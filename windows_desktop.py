@@ -3245,6 +3245,209 @@ async def list_available_tools() -> str:
 
 
 # ---------------------------------------------------------------------------
+# Macro recording & replay
+# ---------------------------------------------------------------------------
+
+@server.tool()
+@requires_control
+async def start_recording(name: str, description: str = '') -> str:
+    """Begin recording input actions into a macro.
+
+    All subsequent input actions (clicks, typing, drags, scrolls, key presses)
+    are captured until stop_recording is called. Observation tools
+    (screenshots, text reads) are not recorded — the macro stores only the
+    actions needed to reproduce the workflow.
+
+    Recorded macros are saved to ~/.buffy-desktop/macros/<name>.json.
+    """
+    global _recorder
+    rec = globals()['_recorder']
+    if rec is not None and rec.recording:
+        return f'Already recording macro {rec.name!r}. Stop it first.'
+    if not name or not name.replace('_', '').replace('-', '').isalnum():
+        raise ValueError('Macro name must be alphanumeric (underscores/hyphens allowed).')
+    rec = Recorder(name=name, description=description)
+    globals()['_recorder'] = rec
+    session.record('start_recording', f'macro={name}')
+    return f'Recording macro {name!r}. Input actions will be captured. Use stop_recording to finish.'
+
+
+@server.tool()
+@requires_control
+async def stop_recording() -> str:
+    """Stop recording and save the macro."""
+    global _recorder
+    rec = globals()['_recorder']
+    if rec is None or not rec.recording:
+        return 'No active recording.'
+    macro = rec.stop()
+    path = save_macro(data_root(), macro)
+    globals()['_recorder'] = None
+    session.record('stop_recording', f'macro={macro.name} steps={len(macro.steps)}')
+    return f'Recorded macro {macro.name!r} with {len(macro.steps)} step(s). Saved to {path}.'
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def list_recorded_macros() -> str:
+    """List saved macros with step counts and parameter requirements."""
+    entries = list_macros(data_root())
+    if not entries:
+        return 'No macros recorded yet. Use start_recording to begin.'
+    lines = [f'{e["name"]}  ({e["steps"]} steps)  {e.get("description", "")}'.strip()
+             for e in entries]
+    return '\n'.join(lines)
+
+
+@server.tool()
+async def delete_macro(name: str) -> str:
+    """Delete a recorded macro by name."""
+    if delete_macro_file(data_root(), name):
+        return f'Deleted macro {name!r}.'
+    return f'Macro {name!r} not found.'
+
+
+@server.tool()
+async def show_macro(name: str) -> str:
+    """Return the full definition of a recorded macro (with text redacted)."""
+    macro = load_macro(data_root(), name)
+    lines = [f'Macro: {macro.name} v{macro.version}',
+             f'Created: {macro.created}',
+             f'Description: {macro.description}',
+             f'Parameters: {macro.parameter_keys or "(none)"}',
+             f'Steps: {len(macro.steps)}',
+             '---']
+    for i, step in enumerate(macro.steps, 1):
+        lines.append(f'  {i}. {step.tool}  args={step.args}  kwargs={step.kwargs}  '
+                     f'target={step.target_label!r}  rel={step.relative_coords}')
+    return '\n'.join(lines)
+
+
+def _retarget_step(tool_name: str, args: list, kwargs: dict, rel: tuple[float, float],
+                   frame: WindowFrame) -> tuple[list, dict, tuple[int, int]] | None:
+    """Map recorded window-relative coordinates onto the current frame pixels."""
+    left, top, right, bottom = frame.bounds
+    width, height = right - left, bottom - top
+    if width <= 0 or height <= 0:
+        return None
+    screen_x = left + round(rel[0] * width)
+    screen_y = top + round(rel[1] * height)
+    crop_left, crop_top, crop_right, crop_bottom = frame.crop or frame.bounds
+    image_width, image_height = frame.image_size
+    if (crop_right <= crop_left or crop_bottom <= crop_top
+            or image_width <= 0 or image_height <= 0):
+        return None
+    x = round((screen_x - crop_left) * image_width / (crop_right - crop_left))
+    y = round((screen_y - crop_top) * image_height / (crop_bottom - crop_top))
+    x = max(0, min(image_width - 1, x))
+    y = max(0, min(image_height - 1, y))
+    args = list(args)
+    kwargs = dict(kwargs)
+    if tool_name in {'click', 'move'}:
+        if 'x' in kwargs or 'y' in kwargs:
+            kwargs['x'], kwargs['y'] = x, y
+        else:
+            args = [x, y] + args[2:]
+    else:
+        return None
+    return args, kwargs, (x, y)
+
+
+@server.tool()
+@requires_control
+async def replay_macro(name: str, values: dict[str, str] | None = None,
+                       dry_run: bool = False, confirm: bool = True) -> str:
+    """Replay a recorded macro.
+
+    Pass `values` to supply redacted parameters (text, query, url,
+    expected_title) that were captured during recording.
+
+    Replay re-targets clicks and moves using relative coordinates, so it
+    still works after the window moves. Steps without relative coordinates
+    use the recorded absolute coordinates; when the window moved more than
+    40px, the user must approve those steps in a local dialog if confirm is
+    true (default). Set confirm=false to run them without asking. Set
+    dry_run=true to list the planned steps without running them.
+    """
+    macro = load_macro(data_root(), name)
+    if not macro.steps:
+        return f'Macro {name!r} has no steps.'
+    values = values or {}
+    # Check parameters.
+    missing = [k for k in macro.parameter_keys if k not in values]
+    if missing:
+        return (f'Macro {name!r} requires parameters: {missing}. '
+                f'Pass them in the `values` argument.')
+    current_frame = _latest_frame
+    plan = []
+    drift_detected = False
+    for i, step in enumerate(macro.steps):
+        tool_name, args, kwargs = resolve_step(step, values)
+        note = ''
+        if tool_name in {'click', 'move'}:
+            retargeted = None
+            if step.relative_coords is not None and current_frame is not None:
+                retargeted = _retarget_step(tool_name, args, kwargs, step.relative_coords, current_frame)
+            if retargeted is not None:
+                args, kwargs, (new_x, new_y) = retargeted
+                note = f'relative -> ({new_x}, {new_y})'
+            elif (step.frame_bounds is not None and current_frame is not None
+                  and not drift_ok(step.frame_bounds, current_frame.bounds)):
+                drift_detected = True
+                note = 'window moved; uses recorded absolute coordinates'
+        plan.append((i, step, tool_name, args, kwargs, note))
+    if dry_run:
+        lines = [f'Dry run of macro {name!r} ({len(plan)} steps). Nothing was executed.']
+        for i, step, tool_name, args, kwargs, note in plan:
+            extra = f' [{note}]' if note else ''
+            lines.append(f'  {i + 1}. {tool_name} args={args} kwargs={kwargs}{extra}')
+        if drift_detected:
+            lines.append('The window moved more than 40px from the recorded bounds for a step without '
+                         'relative coordinates. Replay will ask for confirmation (confirm=true) or use old '
+                         'coordinates (confirm=false).')
+        return '\n'.join(lines)
+    if drift_detected and confirm:
+        check_control()
+        answer = win32gui.MessageBox(
+            0,
+            f'Macro {name!r} was recorded on a window at a different position. '
+            'Run it with the old absolute coordinates?',
+            'Buffy Desktop',
+            win32con.MB_YESNO | win32con.MB_DEFBUTTON2 | win32con.MB_TOPMOST | win32con.MB_ICONWARNING)
+        if answer != win32con.IDYES:
+            return f'Replay of macro {name!r} cancelled: the window moved. Observe the window and record again.'
+    executed = 0
+    errors = []
+    for i, step, tool_name, args, kwargs, note in plan:
+        try:
+            # Dispatch through the server's registered tool. We call the
+            # underlying function directly so authorization, logging, undo
+            # and counters all fire via the decorator chain.
+            tool_obj = server._tool_manager._tools.get(tool_name)
+            if tool_obj is None:
+                errors.append(f'step {i+1}: tool {tool_name!r} not registered')
+                continue
+            fn = getattr(tool_obj, 'fn', None)
+            if fn is None:
+                errors.append(f'step {i+1}: tool {tool_name!r} has no callable fn')
+                continue
+            if asyncio.iscoroutinefunction(fn):
+                await fn(*args, **kwargs)
+            else:
+                fn(*args, **kwargs)
+            executed += 1
+            # Refresh the current frame after each step.
+            if _latest_frame is not None:
+                current_frame = _latest_frame
+        except Exception as e:
+            errors.append(f'step {i+1} ({step.tool}): {type(e).__name__}: {e}')
+            # Stop replay on first hard error; the user can inspect and retry.
+            break
+    if errors:
+        return f'Replayed {executed} step(s) of {len(macro.steps)}. Errors: {"; ".join(errors)}'
+    return f'Replayed all {executed} step(s) of macro {name!r}.'
+
+
+# ---------------------------------------------------------------------------
 # Encrypted audit log tools
 # ---------------------------------------------------------------------------
 
