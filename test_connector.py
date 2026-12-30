@@ -110,7 +110,7 @@ class PointerTests(unittest.TestCase):
     def test_arc_eases_in_and_out_and_lands_exactly(self):
         start, end = desktop.wt.POINT(0, 0), desktop.wt.POINT(1200, 0)
         duration, path = desktop.pointer_path(start, end)
-        self.assertLess(duration, 0.34)
+        self.assertLess(duration, 0.20)
         self.assertEqual(path[-1], (1200, 0))
         self.assertGreater(max(y for _, y in path), 0)
         distances = [x2 - x1 for (x1, _), (x2, _) in zip([(0, 0), *path], path)]
@@ -131,7 +131,7 @@ class PointerTests(unittest.TestCase):
               patch.object(desktop.user32, 'SetCursorPos', return_value=1) as move):
             with self.assertRaisesRegex(RuntimeError, 'pointer moved away'):
                 desktop.glide_cursor(desktop.wt.POINT(150, 200))
-            move.assert_called_once()
+            move.assert_not_called()
 
     def test_cursor_position_delayed_by_windows_does_not_cancel(self):
         commands = [(20, 20)]
@@ -159,21 +159,68 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(desktop, 'highlight'))
         self.enterContext(patch.object(desktop, '_desktop_lock', asyncio.Lock()))
 
+    async def test_zoom_maps_edge_pixels_and_rejects_replay(self):
+        bounds = (-1200, 50, 0, 950)
+        frame = desktop.WindowFrame('first', 41, bounds, (600, 450), time.monotonic() + 10)
+        with (patch.object(desktop, '_latest_frame', frame),
+              patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop.win32gui, 'GetWindowText', return_value='Test'),
+              patch.object(desktop, 'visible_bounds', return_value=bounds),
+              patch.object(desktop.ImageGrab, 'grab', return_value=Image.new('RGB', (400, 300))) as grab,
+              patch.object(desktop.user32, 'WindowFromPoint', return_value=42),
+              patch.object(desktop.user32, 'GetAncestor', return_value=41),
+              patch.object(desktop.user32, 'GetSystemMetrics', side_effect=lambda i: -1200 if i == 76 else 0)):
+            with self.assertRaises(ValueError):
+                await desktop.zoom_window('first', 600, 449)
+            await desktop.zoom_window('first', 599, 449)
+            grab.assert_called_once_with(bbox=(-400, 650, 0, 950), all_screens=True)
+            zoom = desktop._latest_frame
+            self.assertEqual(desktop.desktop_point(zoom, desktop.PointAction(x=399, y=299)), (1199, 949))
+            with self.assertRaisesRegex(RuntimeError, 'Stale'):
+                await desktop.zoom_window('first', 0, 0)
+            with patch.object(desktop, 'visible_bounds', return_value=(0, 0, 500, 300)):
+                with self.assertRaisesRegex(RuntimeError, 'window changed'):
+                    await desktop.zoom_window(zoom.id, 0, 0)
+
+    async def test_title_wait_stops_on_match_timeout_and_pause(self):
+        with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop.win32gui, 'GetWindowText', side_effect=['Loading', 'Inbox - Mail', 'Loading']),
+              patch.object(asyncio, 'sleep', new_callable=AsyncMock) as sleep):
+            self.assertIn('matched', await desktop.wait_for_title('INBOX', 1000))
+            self.assertIn('timed out', await desktop.wait_for_title('Inbox', 0))
+            sleep.assert_awaited_once()
+            with patch.object(desktop, 'paused', return_value=True):
+                with self.assertRaisesRegex(RuntimeError, 'paused'):
+                    await desktop.wait_for_title('Inbox', 1000)
+
+    async def test_title_timeout_never_repeats_input(self):
+        frame = desktop.WindowFrame('first', 41, (0, 0, 500, 300), (500, 300), time.monotonic() + 10)
+        with (patch.object(desktop, '_latest_frame', frame),
+              patch.object(desktop, 'validate_frame'),
+              patch.object(desktop.user32, 'GetForegroundWindow', return_value=0),
+              patch.object(desktop, 'press_key', return_value='Pressed Enter') as press,
+              patch.object(desktop, 'capture_window', return_value=[]) as capture):
+            result = await desktop.desktop_step('first', desktop.KeyAction(kind='key', key='Enter'),
+                                                wait_ms=0, wait_for_title_contains='Inbox', include_controls=True)
+            self.assertIn('timed out', result[0].text)
+            press.assert_awaited_once()
+            capture.assert_called_once_with(include_controls=True)
+
     async def test_firefox_submits_in_existing_tab_and_new_tab(self):
         with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
               patch.object(desktop, 'window_executable', return_value='firefox.exe'),
               patch.object(desktop.win32gui, 'GetClassName', return_value='MozillaWindowClass'),
               patch.object(desktop, 'firefox_address_is_focused', return_value=True),
               patch.object(desktop, 'press_key', new_callable=AsyncMock) as press,
-              patch.object(desktop, 'send') as send):
+              patch.object(desktop, 'type_unicode', new_callable=AsyncMock) as typed):
             for new_tab in (False, True):
                 press.reset_mock()
+                typed.reset_mock()
                 result = await desktop.firefox_navigate('gmail.com', new_tab=new_tab)
                 self.assertIn('gmail.com', result)
                 expected = [('t', ['ctrl'])] if new_tab else []
                 self.assertEqual([call.args for call in press.call_args_list], expected + [('l', ['ctrl']), ('enter',)])
-                sequence = send.call_args.args[0]
-                self.assertEqual(''.join(chr(event.payload.key.scan) for event in sequence[::2]), 'https://gmail.com')
+                typed.assert_awaited_once_with('https://gmail.com')
 
     async def test_firefox_never_presses_enter_after_focus_is_lost(self):
         with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
@@ -181,7 +228,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
               patch.object(desktop.win32gui, 'GetClassName', return_value='MozillaWindowClass'),
               patch.object(desktop, 'firefox_address_is_focused', side_effect=[True, False]),
               patch.object(desktop, 'press_key', new_callable=AsyncMock) as press,
-              patch.object(desktop, 'send')):
+              patch.object(desktop, 'type_unicode', new_callable=AsyncMock)):
             with self.assertRaisesRegex(RuntimeError, 'address bar lost focus'):
                 await desktop.firefox_navigate('gmail.com')
             press.assert_awaited_once_with('l', ['ctrl'])
@@ -288,8 +335,18 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-                self.assertTrue({'desktop_status', 'observe_window', 'desktop_step', 'press_key',
-                                 'window_status', 'read_screen', 'click_visible_text', 'firefox_navigate'} <= tools.keys())
+                self.assertTrue({'desktop_status', 'smart_action', 'observe_changes', 'zoom_window', 'observe_window', 'desktop_step', 'press_key',
+                                 'window_status', 'ui_tree', 'read_screen', 'click_visible_text', 'firefox_navigate',
+                                 'chrome_navigate', 'edge_navigate', 'minimize_window', 'maximize_window',
+                                 'restore_window', 'close_window', 'resize_window', 'find_text', 'wait_for_text',
+                                 'list_monitors', 'screenshot_region', 'recent_files', 'clipboard_history',
+                                 'excel_read_cell', 'excel_write_cell', 'word_insert_text',
+                                 'key_down', 'key_up', 'media_key', 'new_tab', 'switch_tab',
+                                 'close_tab', 'browser_back', 'browser_forward', 'browser_reload',
+                                 'list_files', 'copy_file', 'move_file', 'rename_file', 'delete_file',
+                                 'make_folder', 'open_in_explorer', 'sleep', 'wait_for_window',
+                                 'wait_for_idle',
+                                 'listen', 'speak', 'draw'} <= tools.keys())
                 self.assertIn('key_sequence', json.dumps(tools['desktop_step'].inputSchema))
                 self.assertIn('wait_ms', tools['desktop_step'].inputSchema['properties'])
                 status = await session.call_tool('desktop_status', {})
@@ -308,6 +365,13 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(screenshot.isError)
                 image = next(item for item in screenshot.content if item.type == 'image')
                 self.assertLessEqual(len(base64.b64decode(image.data)), desktop.MAX_IMAGE_BYTES)
+                view = await session.call_tool('observe_window', {'include_controls': False})
+                self.assertFalse(view.isError)
+                frame_id = view.content[0].text.split()[2]
+                zoom = await session.call_tool('zoom_window', {'frame_id': frame_id, 'x': 0, 'y': 0})
+                self.assertFalse(zoom.isError)
+                self.assertIn('Zoomed view', zoom.content[0].text)
+                self.assertLessEqual(len(zoom.content[1].data), 24576)
 
     async def test_http_bearer_gate_blocks_missing_and_wrong_credentials(self):
         from starlette.responses import PlainTextResponse
@@ -320,3 +384,4 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post('/mcp')).status_code, 401)
             self.assertEqual((await client.post('/mcp', headers={'Authorization': 'Bearer wrong'})).status_code, 401)
             self.assertEqual((await client.post('/mcp', headers={'Authorization': 'Bearer ' + 'a' * 32})).text, 'reached')
+
