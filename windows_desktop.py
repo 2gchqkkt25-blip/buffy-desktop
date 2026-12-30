@@ -2158,6 +2158,23 @@ def _list_monitors() -> list[dict]:
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 @requires_control
+async def list_monitors() -> str:
+    """List connected monitors with size, position, work area, and primary flag. Use the number with screenshot(monitor=N)."""
+    monitors = await asyncio.to_thread(_list_monitors)
+    if not monitors:
+        return 'No monitors found.'
+    lines = []
+    for index, monitor in enumerate(monitors, start=1):
+        left, top, right, bottom = monitor['bounds']
+        wl, wt_, wr, wb = monitor['work']
+        label = 'primary' if monitor['primary'] else 'secondary'
+        lines.append(f'Monitor {index} ({label}): {right - left} x {bottom - top} at ({left}, {top}) | '
+                     f'work area ({wl}, {wt_})..({wr}, {wb}) | {monitor["device"]}')
+    return '\n'.join(lines)
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
 async def screenshot(monitor: Annotated[int, Field(ge=1, le=16)] | None = None) -> list[TextContent | ImageContent]:
     """Get a compact desktop image and the active window title. Use preview pixels for mouse tools. Pass monitor=N to capture one monitor from list_monitors."""
     global _desktop_preview, _latest_frame, _preview_deadline
@@ -2189,6 +2206,32 @@ async def screenshot(monitor: Annotated[int, Field(ge=1, le=16)] | None = None) 
     _preview_deadline = time.monotonic() + DEFAULT_FRAME_TTL
     return [TextContent(type='text', text=f'Active window: {title}\nDesktop preview: {width} x {height} pixels. '
                        'Use coordinates from this preview for click, move, scroll, and drag.'), image]
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def screenshot_region(x: int, y: int, width: int, height: int) -> list[TextContent | ImageContent]:
+    """Capture one desktop rectangle in screen pixels (for example a window crop) without a full screenshot. Use preview pixels for mouse tools."""
+    global _desktop_preview, _latest_frame, _preview_deadline
+    if not 8 <= width <= 10000 or not 8 <= height <= 10000:
+        raise ValueError('Region width and height must be between 8 and 10000 pixels.')
+    left, top, vw, vh = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+    if x < left or y < top or x + width > left + vw or y + height > top + vh:
+        raise ValueError(f'The region must be inside the desktop ({left}, {top})..({left + vw}, {top + vh}).')
+    _latest_frame = _desktop_preview = None
+    handle = user32.GetForegroundWindow()
+    highlight(handle)
+    title = visible_title(handle) if handle else '(no active window)'
+    layout = (left, top, vw, vh)
+    region = (x, y, width, height)
+    with await async_grab((x, y, x + width, y + height)) as capture:
+        image, (pw, ph) = compact_preview(capture)
+    check_control()
+    _desktop_preview = (pw, ph, region, layout)
+    _preview_deadline = time.monotonic() + DEFAULT_FRAME_TTL
+    return [TextContent(type='text', text=f'Active window: {title}\nRegion preview: {pw} x {ph} pixels '
+                           f'from ({x}, {y}) to ({x + width}, {y + height}). '
+                           'Use coordinates from this preview for click, move, scroll, and drag.'), image]
 
 
 @server.tool()

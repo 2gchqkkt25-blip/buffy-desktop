@@ -119,6 +119,55 @@ class WaitForTextTests(Base):
         self.assertIn('Did not find', result)
 
 
+class MonitorTests(Base):
+    async def test_list_monitors(self):
+        with (patch.object(desktop.win32api, 'EnumDisplayMonitors',
+                           return_value=[(1, 0, (0, 0, 1920, 1080)), (2, 0, (1920, 0, 3840, 1080))]),
+              patch.object(desktop.win32api, 'GetMonitorInfo', side_effect=[
+                  {'Monitor': (0, 0, 1920, 1080), 'Work': (0, 0, 1920, 1040), 'Flags': 1, 'Device': 'D1'},
+                  {'Monitor': (1920, 0, 3840, 1080), 'Work': (1920, 0, 3840, 1080), 'Flags': 0, 'Device': 'D2'}])):
+            result = await desktop.list_monitors()
+        self.assertIn('Monitor 1 (primary): 1920 x 1080', result)
+        self.assertIn('Monitor 2 (secondary): 1920 x 1080', result)
+
+    async def test_screenshot_one_monitor_maps_preview_coordinates(self):
+        monitors = [{'bounds': (0, 0, 800, 600), 'work': (0, 0, 800, 600),
+                     'primary': True, 'device': 'D1'}]
+        layout = {76: 0, 77: 0, 78: 800, 79: 600}
+        with (              patch.object(desktop, '_list_monitors', return_value=monitors),
+              patch.object(desktop, 'async_grab', new=fake_grab),
+              patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop.win32gui, 'GetWindowText', return_value='App'),
+              patch.object(desktop.user32, 'GetSystemMetrics', side_effect=layout.__getitem__),
+              patch.object(desktop.user32, 'MonitorFromPoint', return_value=1)):
+            result = await desktop.screenshot(monitor=1)
+            self.assertIn('Monitor 1 preview', result[0].text)
+            pw, ph, region, expected = desktop._desktop_preview
+            self.assertEqual(region, (0, 0, 800, 600))
+            point = desktop.screen_point(pw // 2, ph // 2)
+            self.assertAlmostEqual(point.x, 400, delta=2)
+            self.assertAlmostEqual(point.y, 300, delta=2)
+
+    async def test_screenshot_region_captures_crop(self):
+        layout = {76: 0, 77: 0, 78: 1600, 79: 900}
+        async def region_grab(bbox=None):
+            return Image.new('RGB', (bbox[2] - bbox[0], bbox[3] - bbox[1]))
+        with (patch.object(desktop, 'async_grab', new=region_grab),
+              patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop.win32gui, 'GetWindowText', return_value='App'),
+              patch.object(desktop.user32, 'GetSystemMetrics', side_effect=layout.__getitem__),
+              patch.object(desktop.user32, 'MonitorFromPoint', return_value=1)):
+            result = await desktop.screenshot_region(100, 50, 400, 300)
+            self.assertIn('Region preview', result[0].text)
+            pw, ph, region, expected = desktop._desktop_preview
+            self.assertEqual(region, (100, 50, 400, 300))
+            point = desktop.screen_point(pw // 2, ph // 2)
+            self.assertAlmostEqual(point.x, 300, delta=2)
+            self.assertAlmostEqual(point.y, 200, delta=2)
+            with self.assertRaisesRegex(ValueError, 'inside the desktop'):
+                await desktop.screenshot_region(1500, 50, 400, 300)
+
+
 class ClipboardHistoryTests(unittest.TestCase):
     def test_history_is_bounded_and_newest_first(self):
         state = clipboard_state.ClipboardState(history_limit=3)
