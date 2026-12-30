@@ -1,5 +1,7 @@
 .venv/
 venv/
+runtime/
+dist/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -7,6 +9,7 @@ __pycache__/
 htmlcov/
 
 /freebuff-mcp.json
+/*.zip
 .env
 .env.*
 *.pem

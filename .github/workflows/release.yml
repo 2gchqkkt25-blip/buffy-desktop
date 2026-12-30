@@ -1,0 +1,59 @@
+name: Build macOS release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install zip
+        run: command -v zip >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq zip)
+
+      - name: Build Apple Silicon download (arm64)
+        run: python3 build_release.py --arch arm64
+
+      - name: Build Intel download (x86_64)
+        run: python3 build_release.py --arch x86_64
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: buffy-desktop-macos
+          path: dist/*.zip
+
+      - name: Attach downloads to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+
+  test-macos:
+    needs: build
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: buffy-desktop-macos
+          path: dist
+
+      - name: Run macOS tests with the bundled runtime
+        run: |
+          ditto -x -k dist/buffy-desktop-macos-arm64.zip dist/unzipped
+          runtime="dist/unzipped/buffy-desktop-macos-arm64/runtime/python/bin/python3"
+          "$runtime" -m unittest -v test_macos

@@ -2,11 +2,59 @@
 
 <img src="buffy-desktop-logo.png" alt="Buffy Desktop logo" width="144">
 
-**Give Buffy a mouse and keyboard on your Windows PC.** Buffy Desktop is an unofficial MCP connector for Freebuff. Buffy can look at the active window, use your apps through their visible controls, and check the result on screen. You can watch the pointer move, see a teal outline around the window in use, and take over with **Ctrl+Alt+F11**.
+**Give Buffy a mouse and keyboard on your Windows PC or Mac.** Buffy Desktop is an unofficial MCP connector for Freebuff. Buffy can look at the active window, use your apps through their visible controls, and check the result on screen. You can watch the pointer move, see a teal outline around the window in use, and take over with **Ctrl+Alt+F11**.
 
-[Install](#install) · [Try it](#try-it) · [Troubleshooting](#troubleshooting) · [Development](#development)
+This repository is a fork. The Windows connector and the 2.x feature set come from [namanstudiox/buffy-desktop](https://github.com/namanstudiox/buffy-desktop). This fork adds a native macOS port with a ready-to-run download that does not need a Python install. The macOS connector covers the core desktop tools; Windows-only tools in 2.0 (such as macros, files, clipboard, Excel/Word, voice and browser tabs) are not available on macOS yet.
 
-## Install
+[Install on macOS](#install-on-macos) · [Install on Windows](#install-on-windows) · [Try it](#try-it) · [Troubleshooting](#troubleshooting) · [Development](#development)
+
+## Install on macOS
+
+You'll need **macOS** and [Freebuff Desktop](https://freebuff.com/). Keep Freebuff Desktop open and your Mac unlocked while Buffy is working.
+
+### Ready-to-run download (no Python needed)
+
+1. Open the repository's **Releases** page and download the ZIP for your Mac:
+   - **Apple Silicon** (M1, M2, M3, M4 and newer): `buffy-desktop-macos-arm64.zip`
+   - **Intel**: `buffy-desktop-macos-x86_64.zip`
+
+   Not sure which chip you have? Open the Apple menu → **About This Mac** and look at **Chip** or **Processor**.
+2. Unzip the download and move the whole folder to a place you will keep, such as **Applications** or your home folder. The folder name is `buffy-desktop-macos-arm64` or `buffy-desktop-macos-x86_64`.
+3. Double-click **Install.command** in that folder. It sets up the connector with the Python runtime that is already inside the folder, copies the **Command** line to your clipboard, and shows it on screen.
+
+   If macOS says the file cannot be opened because it is from an unidentified developer, right-click (or Control-click) **Install.command**, choose **Open**, then choose **Open** again. You only need to do this once.
+
+4. Give **Freebuff Desktop** permission to control your Mac. Open **System Settings → Privacy & Security → Accessibility** and turn on Freebuff Desktop. Then open **System Settings → Privacy & Security → Screen Recording** and turn it on there too. Quit and reopen Freebuff Desktop after you change permissions.
+5. In Freebuff Desktop, open **Integrations → Custom MCP → This computer** and fill in the form.
+
+   | Field | Value |
+   | --- | --- |
+   | Name | `buffy-desktop` |
+   | Command | The line shown by `Install.command` (also on your clipboard) |
+   | Environment variables | Leave blank |
+
+6. Select **Add** and review the tools Freebuff asks you to enable. If you have an older Buffy Desktop entry, disable it before using the new one.
+7. In the **Buffy** thread, send this message.
+
+   > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
+
+   Buffy should report **Buffy Desktop 2.1.0** and the name of the foreground window. This checks the connection without clicking or typing.
+
+### From source (Python 3.13)
+
+You'll need **macOS** and [Python 3.13 for macOS](https://www.python.org/downloads/macos/). The ready-to-run download above does not need this.
+
+1. Clone this repository or choose **Code → Download ZIP** on GitHub and extract it. Open Terminal in the folder containing [`setup_local.py`](setup_local.py).
+2. Run the setup.
+
+   ```bash
+   python3.13 setup_local.py
+   ```
+
+   Setup installs dependencies in a local `.venv` and prints a **Command** line with the correct paths for your Mac. Copy that whole line, including any quotes.
+3. Follow steps 4–7 under the ready-to-run download above to set permissions and add the connector.
+
+## Install on Windows
 
 You'll need **Windows on an x64 PC**, [Python 3.13 for Windows](https://www.python.org/downloads/windows/), and [Freebuff Desktop](https://freebuff.com/). Keep Freebuff Desktop open and your Windows session unlocked while Buffy is working.
 
@@ -32,13 +80,24 @@ You'll need **Windows on an x64 PC**, [Python 3.13 for Windows](https://www.pyth
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.0.2** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.0** and the name of the foreground window. This checks the connection without clicking or typing.
 
-## Upgrading to 2.0.2
+## macOS release 2.1.0
+
+Version 2.1.0 is the first public macOS release of this fork. It sits on top of upstream 2.0.2, so Windows users keep every 2.0.2 feature, and Mac users get these tools:
+
+- **Windows and vision:** `desktop_status`, `list_windows`, `switch_window`, `list_apps`, `open_app` (through Spotlight), `window_status`, `read_screen` (Apple Vision), `click_visible_text`, `screenshot`.
+- **Observation and control:** `observe_window`, `desktop_step`, `list_controls`, `aim_at_control`, `click`, `scroll`, `move`, `drag`, `type_text`, `press_key`, `firefox_navigate`.
+- **macOS input and keys:** Cmd shortcuts (`Cmd+L`, `Cmd+T`, and so on, also written `command`, `super` or `meta`), Option as `alt`, and Spotlight in place of Windows Start.
+- **Permissions:** Accessibility and Screen Recording are checked before use, with guidance in the error text when a permission is missing.
+- **Indicator:** the teal border runs in a small helper process (`activity_glow_mac.py`). **Ctrl+Alt+F11** (Fn+Ctrl+Option+F11 on laptops with media keys) pauses or resumes local control. The border is teal for input and grey when paused.
+- **Bundled runtime:** the ready-to-run ZIP includes a relocatable Python 3.13 runtime and all packages, so users do not install Python. Builds are about 30 MB (86 MB unzipped).
+
+## Upgrading to 2.0.2 (Windows)
 
 After updating the files, rerun setup and replace the old Freebuff connector with the printed command ending in `--release 2.0.2`. This refreshes the tool list. Ask Buffy to confirm it sees `smart_action`, `observe_changes`, and `zoom_window`. Older launch commands still start the server.
 
-## What's new in 2.0.2
+## What's new in 2.0.2 (Windows)
 
 - **Badge stays accurate.** The indicator now correctly clears `waiting` and `attention` states after blocking calls return, so the badge and tray no longer get stuck when an action errors out.
 - **Faster screenshots.** Screen grabs now run off the MCP event loop, which keeps Freebuff responsive during long operations. OCR and control scans use `asyncio.to_thread` where possible.
@@ -66,7 +125,7 @@ After updating the files, rerun setup and replace the old Freebuff connector wit
 - **Blocked-app allowlist.** `blocked_apps` in config refuses input for listed EXE names.
 - **Strict tool allowlist.** `allowed_tools` in config (or `--tools` CLI flag) disables all tools not in the list.
 - **Graceful shutdown.** `SIGINT`/`SIGTERM` flushes the session log and writes `~/.buffy-desktop/shutdown.json`.
-- **`GET /health` and `POST /token/rotate` in `serve_http.py`.**
+- **`GET /health` and `POST /token/rotate` in `serve_http.py`.** Both work on macOS too; the macOS connector reports zero counters until it tracks events.
 - **`carry_text` / `paste_text` tools.** Copy text from one window's focused Edit and paste into another's without using the Windows clipboard.
 - **`clipboard_status` tool.** Inspect the connector-local clipboard buffer.
 - **`check_for_updates` tool.** Poll the remote VERSION file and return the upgrade command if newer.
@@ -81,7 +140,7 @@ After updating the files, rerun setup and replace the old Freebuff connector wit
 - **Encrypted audit log.** Sensitive actions (password-field access) write to a HMAC-signed log at `~/.buffy-desktop/audit/`. `audit_show`, `audit_verify`, `audit_key_info` inspect it. Tampered entries are flagged.
 - **Bearer token TTL & client allowlist.** `serve_http.py` now supports `BUFFY_DESKTOP_TOKEN_TTL` (seconds) and `BUFFY_DESKTOP_ALLOWED_CLIENTS` (comma-separated `X-Client-Id` values). `/token/status` shows remaining TTL.
 
-## Your controls
+## Your controls on Windows
 
 Once the connector starts, click **Buffy Desktop** in the Windows notification area and choose **Open dashboard**. The dashboard shows the mode and recent calls. Close or minimize it before asking Buffy to work. Settings and history reset when the connector process restarts.
 
@@ -111,9 +170,15 @@ Direct mouse tools use the most recent screenshot, window view or zoomed crop. A
 
 **Start with Calculator.** This exercises app search, visible mouse input, and result verification without changing your files.
 
+On Windows:
+
 > Use `buffy-desktop` to open Calculator through Windows Start search. Calculate 48 × 17 and verify the answer on screen.
 
-**Try a search.** Open an app with a named search field and ask Buffy to use one verified interaction.
+On macOS:
+
+> Use `buffy-desktop` to open Calculator through Spotlight search. Calculate 48 × 17 and verify the answer on screen.
+
+**Try a search (Windows).** Open an app with a named search field and ask Buffy to use one verified interaction.
 
 > Observe the active window. If it has a unique Search edit field, use smart_action to search for "example". Show me the result. If the view is still loading, use observe_changes without submitting again.
 
@@ -121,9 +186,9 @@ Direct mouse tools use the most recent screenshot, window view or zoomed crop. A
 
 > Use `buffy-desktop` and `firefox_navigate` to open `https://example.com/` in a new Firefox tab. Then use `window_status` to check the page title.
 
-**Press Ctrl+Alt+F11 to pause or resume.** If you move the mouse away during a glide, Buffy stops that move and has to look again.
+**Press Ctrl+Alt+F11 to pause or resume.** On a Mac laptop, press **Fn+Ctrl+Option+F11** when the top row keys control media, or turn on "Use F1, F2, etc. keys as standard function keys" in System Settings → Keyboard. If you move the mouse away during a glide, Buffy stops that move and has to look again.
 
-## How Buffy works on your PC
+## How Buffy works on Windows
 
 | When Buffy needs to… | It can use… |
 | --- | --- |
@@ -157,7 +222,22 @@ Direct mouse tools use the most recent screenshot, window view or zoomed crop. A
 | Talk back | `speak` reads a short reply aloud with Windows text-to-speech. |
 | Point at something | `draw` shows a label, box, point, or arrow on screen in screen coordinates without taking focus. It hides after a few seconds, or when Buffy calls another desktop tool or you pause. |
 
-### Plugins and privacy
+## How Buffy works on macOS
+
+The macOS connector (`macos_desktop.py`) uses Apple's Quartz and Accessibility APIs for windows and input, the Vision framework for text recognition, and AppKit for the highlight border.
+
+| When Buffy needs to… | It can use… |
+| --- | --- |
+| See an app | `observe_window` returns the active window's accessibility labels and a compressed screenshot with a frame ID. `desktop_step` acts on that frame and returns a fresh view. |
+| Check state without an image | `window_status` returns the title and text. `read_screen` runs Apple Vision OCR over the screen or window. `desktop_status` reports version, pauses and permissions. |
+| Target a control by name | `list_controls` lists accessibility controls; `aim_at_control` confirms a control is still in the same place; `click_visible_text` clicks a phrase that appears once in the window. |
+| Click, type and scroll | `click`, `move`, `drag`, `scroll`, `type_text`, `press_key` and `desktop_step` use Quartz events. Shortcuts use Cmd on macOS; Option is `alt`. |
+| Open or switch apps | `open_app` uses Spotlight (Cmd+Space) and leaves the results for you to see. `list_apps` searches installed apps. `switch_window` brings a window to the front. |
+| Browse in Firefox | `firefox_navigate` focuses the address bar with Cmd+L, confirms focus, types the address and presses Return. |
+
+Windows-only features in 2.0.2 (dashboard, tray controls, window masks, macros, files, clipboard, Office, voice, drawing, plugins and multi-instance data folders) are not part of the macOS connector yet. The macOS pause shortcut is **Ctrl+Alt+F11** (also listed as Option+Ctrl+F11 on some keyboards); there is no tray, so use Freebuff to disable the connector when you want to revoke access.
+
+### Plugins and privacy (Windows)
 
 Drop a Python file into `~/.buffy-desktop/plugins/` to add tools. The file must define `register(server)` and can use `@server.tool()` inside it. Plugins load at startup; a broken plugin is reported in `buffy_debug` and skipped.
 
@@ -165,7 +245,7 @@ Set `privacy_mode: true` in `~/.buffy-desktop/config.json` (or pass `--no-logs` 
 
 The connector pauses itself when Windows shows the lock screen or a secure prompt. Unlock the screen and call a tool again to resume. When the active window changes during an action, the error now names the current window.
 
-### Voice loop
+### Voice loop (Windows)
 
 Ask Buffy to start a voice loop. For example:
 
@@ -182,21 +262,29 @@ The connector blocks a third consecutive identical smart action within 12 second
 | What you see | What to try |
 | --- | --- |
 | PowerShell says `py` isn't recognized | Check that Python 3.13 is installed. If `python --version` reports 3.13, run `python setup_local.py`. |
+| Terminal says `python3.13` isn't recognized on macOS | You are using the source install. Install Python 3.13 from python.org or Homebrew, or use the ready-to-run download instead. Check with `python3.13 --version`. |
 | Setup says your `.venv` is incomplete or uses a different Python version | Rename the existing `.venv` folder, then rerun setup with Python 3.13. |
+| macOS won't open `Install.command` | Right-click or Control-click `Install.command`, choose **Open**, then choose **Open** again. |
+| Setup says the bundled Python runtime is missing or incomplete | Download the release again, unzip the whole folder, and do not move files out of `runtime/`. |
+| The bundled download won't start on this Mac | Check your chip in **About This Mac** and download the build for it: Apple Silicon or Intel. |
 | Buffy sees only the original seven tools or misses `desktop_status` | Check that you added a **This computer** connector. Disable the old entry, rerun setup, and use the newly printed command. |
-| Buffy can't see the screenshot | Ask it to use `window_status` or `read_screen`. Text tools work without image delivery. OCR needs a Windows OCR language for your profile. |
+| `desktop_status` says Accessibility permission is missing | Open System Settings → Privacy & Security → Accessibility, enable **Freebuff Desktop**, then quit and reopen Freebuff Desktop. |
+| `desktop_status` says Screen Recording permission is missing, or capture fails on macOS | Open System Settings → Privacy & Security → Screen Recording, enable **Freebuff Desktop**, then quit and reopen Freebuff Desktop. |
+| Buffy can't see the screenshot | Ask it to use `window_status` or `read_screen`. Text tools work without image delivery. OCR needs a Windows OCR language for your profile; macOS uses Vision. |
 | Buffy says the view expired, the window changed, or another window covers a target | Bring the target app forward and ask Buffy to run `observe_window` again. |
 | The pause shortcut doesn't respond | Ask Buffy to call `desktop_status`. If the shortcut is unavailable, check for a duplicate connector or another app using the same shortcut. You can disable the connector in Freebuff to revoke access. |
 
-If a problem persists, include your Buffy Desktop version, Windows version, Freebuff Desktop version, and the exact tool error when reporting it. Remove private window titles, screenshots, and credentials before sharing.
+If a problem persists, include your Buffy Desktop version, Windows or macOS version, Freebuff Desktop version, and the exact tool error when reporting it. Remove private window titles, screenshots, and credentials before sharing.
 
 ## Desktop access
 
-The connector runs in your signed-in Windows session. When Buffy calls a capture or text tool, the result can include screen pixels, window titles, or recognized text and may be sent to Freebuff. Use the connector on screens you're comfortable sharing. You can pause access with the hotkey or disable the connector in Freebuff.
+The connector runs in your signed-in desktop session. When Buffy calls a capture or text tool, the result can include screen pixels, window titles, or recognized text and may be sent to Freebuff. Use the connector on screens you're comfortable sharing. You can pause access with the hotkey or disable the connector in Freebuff.
 
 ## Development
 
 Run the tests after setup.
+
+On Windows:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest -v
@@ -204,6 +292,33 @@ Run the tests after setup.
 .\.venv\Scripts\python.exe test_state.py
 .\.venv\Scripts\python.exe test_perception.py
 ```
+
+On macOS:
+
+```bash
+.venv/bin/python3 -m unittest -v test_macos
+```
+
+Or, with the ready-to-run runtime:
+
+```bash
+runtime/python/bin/python3 -m unittest -v test_macos
+```
+
+### Build a ready-to-run macOS download
+
+[`build_release.py`](build_release.py) builds the ZIP that includes its own Python runtime and all packages, so users do not install Python. Build on macOS with Python 3.13 and [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv python install 3.13
+python3 build_release.py --python ~/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none --arch arm64
+```
+
+Use `--arch x86_64` with an Intel Python runtime to build the Intel download. Output goes to `dist/`. The bundled runtime comes from [python-build-standalone](https://github.com/astral-sh/python-build-standalone). Its license files stay inside `runtime/python/`.
+
+Without `--python`, `build_release.py` downloads the latest Python 3.13 runtime for the chosen chip, cross-installs the macOS wheels with pip, and builds the ZIP. This works on Linux and macOS. On Windows use WSL. Cross-builds need Python 3.13 with pip and the `zip` command.
+
+The [release workflow](.github/workflows/release.yml) builds both chip types on `ubuntu-latest` when you push a tag such as `v2.1.0` and attaches both ZIPs to the release. GitHub's hosted macOS runners were short of capacity in December 2026, so the builds do not wait for them. A separate optional job runs the macOS tests with the bundled runtime on `macos-15`; use **Re-run failed jobs** if it is skipped or cancelled because no runner was free. The ZIPs are not signed or notarized, so macOS asks users to right-click → **Open** the first time. Intel ZIPs cross-built on Linux contain the x86_64 runtime and wheels, but they have not been run on an Intel Mac.
 
 ### CLI flags
 
@@ -213,9 +328,9 @@ Run the tests after setup.
 | `--no-perceptual` | Use CRC32 tile hashing instead of perceptual hashing. Useful on very fast-moving video. |
 | `--gallery` | Save every `desktop_step` screenshot to `~/.buffy-desktop/gallery/`. |
 
-### Session data layout
+### Session data layout (Windows)
 
-Everything the connector writes lives under `~/.buffy-desktop/`:
+Everything the Windows connector writes lives under `~/.buffy-desktop/`:
 
 ```
 ~/.buffy-desktop/
@@ -226,7 +341,7 @@ Everything the connector writes lives under `~/.buffy-desktop/`:
   shutdown.json           graceful-shutdown marker
 ```
 
-### Configuration schema
+### Configuration schema (Windows)
 
 `~/.buffy-desktop/config.json` (or `config.template.json` for the defaults):
 
@@ -246,7 +361,15 @@ Everything the connector writes lives under `~/.buffy-desktop/`:
 
 CLI flags override config: `--tools observe_window,click,move` enables only those three tools for the session.
 
-To include the live screenshot check, run the suite in an unlocked Windows session.
+To include the live screenshot check, run the suite in an unlocked session and allow Screen Recording (macOS) or run in an unlocked Windows session.
+
+On macOS:
+
+```bash
+BUFFY_LIVE_TEST=1 .venv/bin/python3 -m unittest -v test_macos
+```
+
+On Windows:
 
 ```powershell
 $env:BUFFY_LIVE_TEST = '1'
@@ -262,17 +385,25 @@ $env:BUFFY_INPUT_TEST = '1'
 Remove-Item Env:BUFFY_INPUT_TEST
 ```
 
-Tests keep screenshot pixels and desktop text out of their output. Git ignores your virtual environment and generated local connector configuration.
+Tests keep screenshot pixels and desktop text out of their output. Git ignores your virtual environment, bundled runtime, release ZIPs and generated local connector configuration.
 
 <details>
 <summary>Optional HTTP transport</summary>
 
 [`serve_http.py`](serve_http.py) serves the MCP tools at `http://127.0.0.1:8765/mcp`. Run the following command from the repository.
 
+On Windows:
+
 ```powershell
 .\.venv\Scripts\python.exe serve_http.py
 ```
 
-Enter a random bearer token of at least 32 characters when prompted, or supply it through `BUFFY_DESKTOP_TOKEN`. A remote client needs an HTTPS reverse proxy that forwards the `Authorization` header. Stop the server with **Ctrl+C** when finished.
+On macOS:
+
+```bash
+.venv/bin/python3 serve_http.py
+```
+
+Enter a random bearer token of at least 32 characters when prompted, or supply it through `BUFFY_DESKTOP_TOKEN`. A remote client needs an HTTPS reverse proxy that forwards the `Authorization` header. Stop the server with **Ctrl+C** when finished. The 2.0.2 options `BUFFY_DESKTOP_TOKEN_TTL`, `BUFFY_DESKTOP_ALLOWED_CLIENTS`, `/health`, `/token/rotate` and `/token/status` also work on macOS.
 
 </details>

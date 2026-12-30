@@ -27,7 +27,22 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 import uvicorn
 
-from windows_desktop import server, _counters, RELEASE
+if sys.platform == 'darwin':
+    from macos_desktop import server, RELEASE
+
+    class _MacCounters:
+        """Minimal counters for the macOS connector, which does not track events yet."""
+
+        def __init__(self):
+            self._started = time.time()
+
+        def snapshot(self):
+            return {'uptime_seconds': round(time.time() - self._started, 1), 'total_calls': 0,
+                    'last_call_ms': None, 'longest_call_ms': None, 'errors_by_tool': {}}
+
+    _counters = _MacCounters()
+else:
+    from windows_desktop import server, _counters, RELEASE
 
 
 # ---------------------------------------------------------------------------
