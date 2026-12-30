@@ -3245,6 +3245,58 @@ async def list_available_tools() -> str:
 
 
 # ---------------------------------------------------------------------------
+# Encrypted audit log tools
+# ---------------------------------------------------------------------------
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def audit_show() -> str:
+    """Return the contents of the encrypted audit log (sensitive-action trail).
+
+    Each entry is HMAC-signed. The response marks any tampered entries with
+    'tampered=true'. The signing key lives at ~/.buffy-desktop/audit.key.
+    """
+    log = globals().get('_audit_log')
+    if log is None:
+        return 'Audit log is not initialized in this session.'
+    entries = log.verify()
+    if not entries:
+        return 'Audit log is empty.'
+    lines = [f'{len(entries)} entries. Key: {log._key_path()}', '---']
+    for i, e in enumerate(entries):
+        flag = ' [TAMPERED]' if e.get('tampered') else ''
+        payload = e.get('payload', e)
+        lines.append(f'{i+1}. {payload}{flag}')
+    return '\n'.join(lines)[:4000]
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def audit_verify() -> str:
+    """Verify the integrity of every entry in the audit log."""
+    log = globals().get('_audit_log')
+    if log is None:
+        return 'Audit log is not initialized in this session.'
+    entries = log.verify()
+    tampered = [e for e in entries if e.get('tampered')]
+    if not entries:
+        return 'Audit log is empty.'
+    if tampered:
+        return f'FAIL: {len(tampered)} of {len(entries)} entries are tampered. Key may have changed or log was modified.'
+    return f'OK: all {len(entries)} entries verified.'
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def audit_key_info() -> str:
+    """Return info about the audit signing key (not the key itself)."""
+    from desktop_state import audit_dir
+    key_path = data_root() / 'audit.key'
+    if key_path.exists():
+        stat_info = key_path.stat()
+        perms = oct(stat_info.st_mode & 0o777)
+        return f'Key exists at {key_path} ({stat_info.st_size} bytes, mode {perms}, mtime {stat_info.st_mtime})'
+    return f'No key at {key_path}. It will be created on first audit write.'
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
