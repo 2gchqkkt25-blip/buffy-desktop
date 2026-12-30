@@ -201,6 +201,7 @@ on_pause_change(_reset_consecutive_inputs)
 on_pause_change(screen_draw.clear)
 
 
+
 class MouseInput(ct.Structure):
     _fields_ = [('dx', wt.LONG), ('dy', wt.LONG), ('data', wt.DWORD),
                 ('flags', wt.DWORD), ('time', wt.DWORD), ('extra', ct.c_size_t)]
@@ -3701,6 +3702,106 @@ async def audit_key_info() -> str:
         perms = oct(stat_info.st_mode & 0o777)
         return f'Key exists at {key_path} ({stat_info.st_size} bytes, mode {perms}, mtime {stat_info.st_mtime})'
     return f'No key at {key_path}. It will be created on first audit write.'
+
+
+# ---------------------------------------------------------------------------
+# Voice and on-screen guidance tools
+# ---------------------------------------------------------------------------
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def listen(
+    timeout_s: Annotated[float, Field(ge=1, le=60)] = 20.0,
+    silence_s: Annotated[float, Field(ge=0.4, le=5)] = 1.2,
+    max_s: Annotated[float, Field(ge=2, le=120)] = 30.0,
+    language: str | None = None,
+) -> str:
+    """Hear the user through the microphone and return what they said.
+
+    Waits up to timeout_s for speech to start, then records until the user has
+    been quiet for silence_s (or max_s of speech). language is a code such as
+    'en', 'de', or 'auto'; null uses the config setting. The first call may
+    download the speech model.
+    """
+    result = await asyncio.to_thread(
+        voice_io.listen_blocking,
+        timeout_s=float(timeout_s), silence_s=float(silence_s), max_s=float(max_s),
+        language=language,
+        should_abort=lambda: paused() or session.stopped,
+    )
+    status = result.get('status')
+    if status == 'ok':
+        return f'Heard ({result.get("duration_s", 0)}s): {result["text"]}'
+    if status == 'timeout':
+        return f'No speech started within {timeout_s:g}s. Call listen again to keep waiting.'
+    if status == 'no_speech':
+        return 'Speech was not clear enough to transcribe. Call listen again.'
+    return 'Listening stopped: the user paused or stopped desktop control.'
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def speak(text: str, rate: int = 0, volume: int = 100) -> str:
+    """Read a short reply aloud through Windows text-to-speech.
+
+    rate is -10 (slow) to 10 (fast). volume is 0 to 100. Returns when speech
+    finishes; pauses if the user pauses or stops desktop control.
+    """
+    if not 1 <= len(text) <= 4000:
+        raise ValueError('Provide 1 to 4000 characters to speak.')
+    outcome = await asyncio.to_thread(
+        voice_io.speak_blocking, text, rate=rate, volume=volume,
+        should_abort=lambda: paused() or session.stopped,
+    )
+    if outcome == 'interrupted':
+        return 'Speaking stopped: the user paused or stopped desktop control.'
+    return f'Spoke {len(text)} characters aloud.'
+
+
+class DrawItem(BaseModel):
+    kind: Literal['text', 'box', 'point', 'arrow'] = 'text'
+    x: int
+    y: int
+    text: str = ''
+    width: int = 0
+    height: int = 0
+    x2: int | None = None
+    y2: int | None = None
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def draw(
+    items: Annotated[list[DrawItem], Field(min_length=1, max_length=20)],
+    duration_ms: Annotated[int, Field(ge=500, le=60000)] = 5000,
+) -> str:
+    """Show guidance on screen without taking focus or blocking clicks.
+
+    Coordinates are screen pixels: the active window's bounds from window_status
+    plus the local pixels in the observed image. Items:
+    - text: a label bubble with its top-left at (x, y) and 'text'.
+    - box: an outline from (x, y) of width x height, optional 'text' label.
+    - point: a ring around (x, y), optional 'text' label.
+    - arrow: a line from (x, y) to (x2, y2), optional 'text' label.
+    The drawing hides after duration_ms, when Buffy calls another desktop tool,
+    or when the user pauses control.
+    """
+    payload = []
+    for item in items:
+        text = item.text.strip()
+        if len(text) > 200:
+            raise ValueError('Keep each draw label to 200 characters or fewer.')
+        if item.kind == 'box' and (item.width <= 0 or item.height <= 0):
+            raise ValueError('A box needs a positive width and height.')
+        if item.kind == 'arrow' and (item.x2 is None or item.y2 is None):
+            raise ValueError('An arrow needs x2 and y2.')
+        payload.append({
+            'kind': item.kind, 'x': item.x, 'y': item.y, 'text': text,
+            'width': item.width, 'height': item.height, 'x2': item.x2, 'y2': item.y2,
+        })
+    screen_draw.show(payload, duration_ms=duration_ms)
+    return (f'Drew {len(payload)} guidance item(s) on screen for {duration_ms} ms. '
+            'Let the user see or act, or call speak to explain it.')
 
 
 # ---------------------------------------------------------------------------
