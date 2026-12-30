@@ -3448,6 +3448,86 @@ async def replay_macro(name: str, values: dict[str, str] | None = None,
 
 
 # ---------------------------------------------------------------------------
+# Windows clipboard tools
+# ---------------------------------------------------------------------------
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def clipboard_read() -> str:
+    """Read the current Windows clipboard as text.
+
+    Raises an error when another app is holding the clipboard or when the
+    clipboard is empty.
+    """
+    if not _HAS_WINCLIPBOARD:
+        return 'Clipboard tools are only available on Windows.'
+    try:
+        text = clip_read()
+        if not text:
+            return 'Clipboard is empty or does not contain text.'
+        return f'Clipboard ({len(text)} chars): {text[:400]}'
+    except OSError as e:
+        return f'Clipboard read failed: {e}'
+
+
+@server.tool()
+@requires_control
+async def clipboard_write(text: str) -> str:
+    """Replace the Windows clipboard contents with `text`."""
+    if not _HAS_WINCLIPBOARD:
+        return 'Clipboard tools are only available on Windows.'
+    if not text:
+        raise ValueError('Provide text to place on the clipboard.')
+    try:
+        n = clip_write(text)
+        return f'Wrote {n} characters to the clipboard.'
+    except OSError as e:
+        return f'Clipboard write failed: {e}'
+
+
+@server.tool()
+@requires_control
+async def clipboard_preserve_and_set(text: str) -> str:
+    """Replace the clipboard and remember the previous value for later restore.
+
+    The previous clipboard content is held in the connector's process memory
+    until clipboard_restore is called. Use this when you need to paste
+    something into an app and then give the user their clipboard back.
+    """
+    if not _HAS_WINCLIPBOARD:
+        return 'Clipboard tools are only available on Windows.'
+    previous = clip_read()
+    n = clip_write(text)
+    clipboard.store(previous or '', 'clipboard_preserve_and_set')
+    return f'Set clipboard to {n} characters. Previous value ({len(previous or "")} chars) held; use clipboard_restore to return it.'
+
+
+@server.tool()
+async def clipboard_restore() -> str:
+    """Restore the clipboard to the value captured by clipboard_preserve_and_set."""
+    if not _HAS_WINCLIPBOARD:
+        return 'Clipboard tools are only available on Windows.'
+    previous = clipboard.consume()
+    if previous is None:
+        return 'No previous clipboard value held.'
+    n = clip_write(previous)
+    return f'Restored clipboard to {n} characters.'
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def clipboard_history(limit: Annotated[int, Field(ge=1, le=20)] = 10) -> str:
+    """Show the most recent text values held by the connector-local clipboard (newest first)."""
+    items = clipboard.history(limit)
+    if not items:
+        return 'No clipboard history yet.'
+    lines = []
+    for index, (text, written_at, source) in enumerate(items, start=1):
+        preview = text.replace('\n', ' ')[:80]
+        when = time.strftime('%H:%M:%S', time.localtime(written_at))
+        lines.append(f'{index}. [{when}] {source}: {preview!r} ({len(text)} chars)')
+    return '\n'.join(lines)
+
+
+# ---------------------------------------------------------------------------
 # Encrypted audit log tools
 # ---------------------------------------------------------------------------
 
