@@ -388,6 +388,44 @@ class MacroRecordCoordsTests(unittest.TestCase):
         self.assertEqual(tuple(step.frame_bounds), (100, 100, 300, 300))
 
 
+class FollowPointerTests(Base):
+    async def test_reports_top_level_window_and_control_under_cursor(self):
+        def cursor(pointer):
+            point = pointer._obj
+            point.x, point.y = 150, 250
+            return True
+
+        with (patch.object(desktop.user32, 'GetCursorPos', side_effect=cursor),
+              patch.object(desktop.user32, 'WindowFromPoint', return_value=42),
+              patch.object(desktop.user32, 'GetAncestor', return_value=41) as ancestor,
+              patch.object(desktop, 'visible_title', return_value='Buffy test app'),
+              patch.object(desktop.win32gui, 'GetWindowRect', return_value=(100, 200, 500, 400)),
+              patch.object(desktop, 'control_at_point',
+                           return_value='Button: Run Test  bounds=(120,220)..(200,260)') as at_point):
+            result = await desktop.follow_pointer(timeout_ms=1000, stable_for_ms=100)
+        self.assertIn('Window: Buffy test app', result)
+        self.assertIn('Window bounds: (100, 200)..(500, 400)', result)
+        self.assertIn('Local coords: (50, 50)', result)
+        self.assertIn('Control under cursor: Button: Run Test', result)
+        ancestor.assert_called_with(42, 2)
+        at_point.assert_called_once_with(150, 250)
+
+    def test_control_at_point_climbs_to_named_control(self):
+        child = types.SimpleNamespace(CurrentName='', CurrentControlType=50000,
+                                      CurrentIsPassword=False)
+        parent = types.SimpleNamespace(
+            CurrentName='Run Test', CurrentControlType=50000, CurrentIsPassword=False,
+            CurrentBoundingRectangle=types.SimpleNamespace(left=120, top=220, right=200, bottom=260))
+        automation = MagicMock()
+        automation.known_control_type_ids = {50000: 'Button', 50032: 'Window'}
+        automation.iuia.ElementFromPoint.return_value = child
+        automation.iuia.ControlViewWalker.GetParentElement.return_value = parent
+        with patch.object(desktop, 'IUIA', return_value=automation):
+            label = desktop.control_at_point(150, 250)
+        self.assertIn('Button: Run Test', label)
+        self.assertIn('bounds=(120,220)..(200,260)', label)
+
+
 class RecentFilesTests(Base):
     async def test_lists_newest_first(self):
         with TemporaryDirectory() as folder:

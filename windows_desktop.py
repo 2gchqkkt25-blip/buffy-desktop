@@ -2234,6 +2234,34 @@ async def screenshot_region(x: int, y: int, width: int, height: int) -> list[Tex
                            'Use coordinates from this preview for click, move, scroll, and drag.'), image]
 
 
+def control_at_point(x: int, y: int) -> str | None:
+    """Return a label for the UI Automation control at screen (x, y)."""
+    try:
+        automation = IUIA()
+        api = automation.iuia
+        element = api.ElementFromPoint(wt.POINT(x, y))
+    except (OSError, AttributeError, COMError, com_error):
+        return None
+    for _ in range(10):
+        if element is None:
+            return None
+        try:
+            control_type = automation.known_control_type_ids.get(element.CurrentControlType, '')
+            if element.CurrentIsPassword:
+                return f'{control_type or "Edit"}: (password field)'
+            name = (element.CurrentName or '').strip()
+            if name:
+                if control_type == 'Window':
+                    return None
+                rect = element.CurrentBoundingRectangle
+                return (f'{control_type or "Control"}: {name}  '
+                        f'bounds=({rect.left},{rect.top})..({rect.right},{rect.bottom})')
+            element = api.ControlViewWalker.GetParentElement(element)
+        except (OSError, AttributeError, COMError, com_error):
+            return None
+    return None
+
+
 @server.tool()
 @requires_control
 @changes_desktop
@@ -3555,6 +3583,72 @@ async def word_insert_text(text: str) -> str:
     """Insert text at the cursor in the active Word document."""
     name = await asyncio.to_thread(office.word_insert_text, text)
     return f'Inserted {len(text)} characters in Word document {name!r}.'
+
+
+# ---------------------------------------------------------------------------
+# Follow-pointer mode
+# ---------------------------------------------------------------------------
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def follow_pointer(timeout_ms: int = 5000, stable_for_ms: int = 800) -> str:
+    """Wait for the user to hover the pointer over a target and hold it steady.
+
+    Returns the screen coordinates, window title, and accessibility labels
+    under the cursor once the user stabilizes for `stable_for_ms` milliseconds.
+
+    Use this when Buffy cannot disambiguate between multiple identical
+    controls — let the user point at the one they mean.
+    """
+    if not 100 <= timeout_ms <= 30000:
+        raise ValueError('timeout_ms must be between 100 and 30000.')
+    if not 100 <= stable_for_ms <= 5000:
+        raise ValueError('stable_for_ms must be between 100 and 5000.')
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    stable_since: float | None = None
+    last_x, last_y = -999, -999
+    actual = wt.POINT()
+    while True:
+        check_control()
+        if time.monotonic() >= deadline:
+            if stable_since is None:
+                return (f'User did not stabilize the pointer within {timeout_ms}ms. '
+                        f'Last seen at ({last_x}, {last_y}).')
+            break
+        if not user32.GetCursorPos(ct.byref(actual)):
+            await asyncio.sleep(0.02)
+            continue
+        x, y = actual.x, actual.y
+        if x == last_x and y == last_y:
+            if stable_since is None:
+                stable_since = time.monotonic()
+            elif time.monotonic() - stable_since >= stable_for_ms / 1000.0:
+                break
+        else:
+            stable_since = None
+            last_x, last_y = x, y
+        await asyncio.sleep(0.03)
+    # Collect info under the cursor.
+    child = user32.WindowFromPoint(actual)
+    handle = user32.GetAncestor(child, 2) if child else 0
+    if not handle:
+        handle = user32.GetForegroundWindow()
+    title = visible_title(handle) if handle else ''
+    left, top, right, bottom = win32gui.GetWindowRect(handle) if handle else (0, 0, 0, 0)
+    local_x, local_y = x - left, y - top
+    lines = [
+        f'Pointer stabilized at ({x}, {y}) screen.',
+        f'Window: {title or "(untitled)"}',
+        f'Window bounds: ({left}, {top})..({right}, {bottom})',
+        f'Local coords: ({local_x}, {local_y})',
+    ]
+    # Try accessibility info for the control directly under the pointer.
+    try:
+        control = await asyncio.to_thread(control_at_point, x, y)
+        if control:
+            lines.append(f'Control under cursor: {control}')
+    except (OSError, AttributeError, COMError, com_error):
+        lines.append('Accessibility unavailable.')
+    return '\n'.join(lines)
 
 
 # ---------------------------------------------------------------------------
