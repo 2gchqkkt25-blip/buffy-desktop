@@ -1,0 +1,12 @@
+{
+  "blocked_apps": [],
+  "confirmation_budget": 0,
+  "allowed_tools": null,
+  "stt_model": "base.en",
+  "language": "en",
+  "input_device": null,
+  "tts_voice": null,
+  "tts_rate": 0,
+  "tts_volume": 100,
+  "comment": "blocked_apps: exe names (lowercase) that must require manual control.\nconfirmation_budget: pause after N consecutive input actions (0 = unlimited).\nallowed_tools: null = all tools enabled, or a list of tool names to allow.\nstt_model: faster-whisper model for listen (for example tiny.en, base.en, small).\nlanguage: speech language code, or \"auto\".\ninput_device: null = default microphone, or a sounddevice device name/index.\ntts_voice: part of a Windows voice name, or null for the default voice.\ntts_rate: -10..10; tts_volume: 0..100."
+}
