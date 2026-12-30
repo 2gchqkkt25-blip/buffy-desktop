@@ -168,6 +168,51 @@ class MonitorTests(Base):
                 await desktop.screenshot_region(1500, 50, 400, 300)
 
 
+class OfficeTests(unittest.TestCase):
+    def test_excel_read_and_write(self):
+        store = {'A1': 42.0, 'B2': 'hello'}
+
+        class FakeRange:
+            def __init__(self, ref):
+                self.ref = ref
+
+            @property
+            def Value(self):
+                return store.get(self.ref)
+
+            @Value.setter
+            def Value(self, value):
+                store[self.ref] = value
+
+        class FakeSheet:
+            def Range(self, ref):
+                return FakeRange(ref)
+
+        workbook = types.SimpleNamespace(ActiveSheet=FakeSheet(), Worksheets={'Data': FakeSheet()})
+        app = types.SimpleNamespace(ActiveWorkbook=workbook)
+        with patch('win32com.client.GetActiveObject', return_value=app):
+            self.assertEqual(office.excel_read_cell('A1'), '42')
+            self.assertEqual(office.excel_read_cell('B2'), 'hello')
+            office.excel_write_cell('B2', 'changed')
+            self.assertEqual(store['B2'], 'changed')
+            with self.assertRaisesRegex(ValueError, 'not valid'):
+                office.excel_read_cell('1A')
+
+    def test_word_insert_text(self):
+        inserted = []
+        selection = types.SimpleNamespace(TypeText=inserted.append)
+        document = types.SimpleNamespace(Name='Doc1.docx')
+        app = types.SimpleNamespace(ActiveDocument=document, Selection=selection)
+        with patch('win32com.client.GetActiveObject', return_value=app):
+            self.assertEqual(office.word_insert_text('Hello'), 'Doc1.docx')
+        self.assertEqual(inserted, ['Hello'])
+
+    def test_missing_app_raises_clear_error(self):
+        with patch('win32com.client.GetActiveObject', side_effect=OSError('not running')):
+            with self.assertRaisesRegex(RuntimeError, 'Open Excel'):
+                office.excel_read_cell('A1')
+
+
 class ClipboardHistoryTests(unittest.TestCase):
     def test_history_is_bounded_and_newest_first(self):
         state = clipboard_state.ClipboardState(history_limit=3)

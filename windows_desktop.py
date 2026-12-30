@@ -3528,6 +3528,36 @@ async def clipboard_history(limit: Annotated[int, Field(ge=1, le=20)] = 10) -> s
 
 
 # ---------------------------------------------------------------------------
+# Excel and Word helpers
+# ---------------------------------------------------------------------------
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def excel_read_cell(cell: str = 'A1', sheet: str | None = None) -> str:
+    """Read one cell from the active Excel workbook. Pass a sheet name to pick a worksheet."""
+    value = await asyncio.to_thread(office.excel_read_cell, cell, sheet)
+    return f'Excel {sheet or "active sheet"}!{cell}: {value}'
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def excel_write_cell(cell: str = 'A1', value: str = '', sheet: str | None = None) -> str:
+    """Write one cell in the active Excel workbook. Pass a sheet name to pick a worksheet."""
+    ref = await asyncio.to_thread(office.excel_write_cell, cell, value, sheet)
+    return f'Wrote {value!r} to Excel {sheet or "active sheet"}!{ref}.'
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def word_insert_text(text: str) -> str:
+    """Insert text at the cursor in the active Word document."""
+    name = await asyncio.to_thread(office.word_insert_text, text)
+    return f'Inserted {len(text)} characters in Word document {name!r}.'
+
+
+# ---------------------------------------------------------------------------
 # Encrypted audit log tools
 # ---------------------------------------------------------------------------
 
