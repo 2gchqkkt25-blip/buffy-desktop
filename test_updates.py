@@ -32,6 +32,33 @@ class Base(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(desktop, 'desktop_is_locked', return_value=False))
 
 
+class BrowserTests(Base):
+    async def test_chrome_and_edge_navigate(self):
+        for exe, klass, tool, label in (
+            ('chrome.exe', 'Chrome_WidgetWin_1', desktop.chrome_navigate, 'Chrome'),
+            ('msedge.exe', 'Chrome_WidgetWin_1', desktop.edge_navigate, 'Edge'),
+        ):
+            with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+                  patch.object(desktop, 'window_executable', return_value=exe),
+                  patch.object(desktop.win32gui, 'GetClassName', return_value=klass),
+                  patch.object(desktop, 'chrome_address_is_focused', return_value=True),
+                  patch.object(desktop, 'press_key', new_callable=AsyncMock) as press,
+                  patch.object(desktop, 'type_unicode', new_callable=AsyncMock) as typed):
+                result = await tool('example.com')
+                self.assertIn('example.com', result)
+                self.assertIn(label, result)
+                self.assertEqual([call.args for call in press.call_args_list],
+                                 [('l', ['ctrl']), ('enter',)])
+                typed.assert_awaited_once_with('https://example.com')
+
+    async def test_chrome_rejects_wrong_browser(self):
+        with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop, 'window_executable', return_value='firefox.exe'),
+              patch.object(desktop.win32gui, 'GetClassName', return_value='MozillaWindowClass')):
+            with self.assertRaisesRegex(RuntimeError, 'Bring the Chrome'):
+                await desktop.chrome_navigate('example.com')
+
+
 class WindowTests(Base):
     async def test_window_management_actions(self):
         with (patch.object(desktop, 'visible_windows', return_value=[(5, 'My App')]),
@@ -152,6 +179,31 @@ class RecentFilesTests(Base):
             self.assertIn('report.docx', lines[0])
 
 
+class BrowserTabTests(Base):
+    async def test_tab_shortcuts(self):
+        for browser, exe, klass, label in (('firefox', 'firefox.exe', 'MozillaWindowClass', 'Firefox'),
+                                           ('chrome', 'chrome.exe', 'Chrome_WidgetWin_1', 'Chrome'),
+                                           ('edge', 'msedge.exe', 'Chrome_WidgetWin_1', 'Edge')):
+            with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+                  patch.object(desktop, 'window_executable', return_value=exe),
+                  patch.object(desktop.win32gui, 'GetClassName', return_value=klass),
+                  patch.object(desktop, 'press_key', new_callable=AsyncMock) as press):
+                self.assertIn(label, await desktop.switch_tab(browser, 3))
+                await desktop.close_tab(browser)
+                await desktop.browser_back(browser)
+                await desktop.browser_forward(browser)
+                await desktop.browser_reload(browser)
+                self.assertEqual([call.args[0] for call in press.call_args_list],
+                                 ['Ctrl+3', 'Ctrl+W', 'Alt+Left', 'Alt+Right', 'F5'])
+
+    async def test_new_tab_rejects_other_browser(self):
+        with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop, 'window_executable', return_value='firefox.exe'),
+              patch.object(desktop.win32gui, 'GetClassName', return_value='MozillaWindowClass')):
+            with self.assertRaisesRegex(RuntimeError, 'Bring the Chrome'):
+                await desktop.new_tab('chrome', 'example.com')
+
+
 class FileToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_list_copy_move_rename_folder(self):
         with TemporaryDirectory() as folder:
@@ -250,6 +302,19 @@ class InputFixTests(Base):
             result = await desktop.desktop_step('f', desktop.StepAction(kind='move', x=1, y=2))
         self.assertEqual(result[0].text, 'Moved')
         move.assert_awaited_once_with(10, 20)
+
+
+class BrowserZenTests(Base):
+    async def test_firefox_tools_accept_zen_by_exe_or_title(self):
+        for exe, title in (('zen.exe', 'Zen Browser'), ('firefox.exe', 'Zen Browser')):
+            with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+                  patch.object(desktop, 'window_executable', return_value=exe),
+                  patch.object(desktop.win32gui, 'GetWindowText', return_value=title),
+                  patch.object(desktop.win32gui, 'GetClassName', return_value='MozillaWindowClass'),
+                  patch.object(desktop, 'press_key', new_callable=AsyncMock) as press):
+                result = await desktop.switch_tab('firefox', 2)
+                self.assertIn('Zen', result)
+                press.assert_awaited_once_with('Ctrl+2')
 
 
 class PointerReuseTests(Base):

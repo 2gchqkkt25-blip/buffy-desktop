@@ -1328,6 +1328,70 @@ async def firefox_navigate(url: str, new_tab: bool = False) -> str:
     return await _browser_navigate('firefox', url, new_tab)
 
 
+@server.tool()
+@requires_control
+@changes_desktop
+async def chrome_navigate(url: str, new_tab: bool = False) -> str:
+    """Open a web address in the focused Chrome window with Ctrl+L, typing, and Enter. No image needed."""
+    return await _browser_navigate('chrome', url, new_tab)
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def edge_navigate(url: str, new_tab: bool = False) -> str:
+    """Open a web address in the focused Edge window with Ctrl+L, typing, and Enter. No image needed."""
+    return await _browser_navigate('edge', url, new_tab)
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def new_tab(browser: Browser, url: str) -> str:
+    """Open a new tab in the focused browser window and load a web address there."""
+    return await _browser_navigate(browser, url, new_tab=True)
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def switch_tab(browser: Browser, n: Annotated[int, Field(ge=1, le=9)]) -> str:
+    """Switch to tab n (1–8) in the focused browser window. 9 selects the last tab."""
+    return await _browser_shortcut(browser, f'Switched to tab {n}', f'Ctrl+{n}')
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def close_tab(browser: Browser) -> str:
+    """Close the current tab in the focused browser window."""
+    return await _browser_shortcut(browser, 'Closed the tab', 'Ctrl+W')
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def browser_back(browser: Browser) -> str:
+    """Go back one page in the focused browser window."""
+    return await _browser_shortcut(browser, 'Went back', 'Alt+Left')
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def browser_forward(browser: Browser) -> str:
+    """Go forward one page in the focused browser window."""
+    return await _browser_shortcut(browser, 'Went forward', 'Alt+Right')
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def browser_reload(browser: Browser) -> str:
+    """Reload the current page in the focused browser window."""
+    return await _browser_shortcut(browser, 'Reloaded the page', 'F5')
+
+
 @dataclass
 class ControlSnapshot:
     element: object
