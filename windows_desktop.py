@@ -3041,6 +3041,210 @@ async def fill_form(
 
 
 # ---------------------------------------------------------------------------
+# MCP resource: buffy://current
+# ---------------------------------------------------------------------------
+
+@server.resource('buffy://current')
+async def current_state_resource() -> str:
+    """Ambient connector state. Cheaper than a tool call for repeated polls.
+
+    Returns a compact text snapshot that the client can read without
+    invoking a tool. Use this to check pause/lock/mode between actions.
+    """
+    snap = _counters.snapshot()
+    frame_id = _latest_frame.id if _latest_frame else None
+    frame_age = (time.monotonic() - _latest_frame.expires + DEFAULT_FRAME_TTL) if _latest_frame else None
+    return (
+        f'mode={session.mode}\n'
+        f'stopped={session.stopped}\n'
+        f'paused={paused()}\n'
+        f'locked={bool(session.locked)}\n'
+        f'masks={len(session.zones)}\n'
+        f'frame_id={frame_id}\n'
+        f'frame_age_s={round(frame_age, 1) if frame_age is not None else None}\n'
+        f'total_calls={snap["total_calls"]}\n'
+        f'last_call_ms={snap["last_call_ms"]}\n'
+        f'errors_total={sum(snap["errors_by_tool"].values())}\n'
+        f'consecutive_inputs={_consecutive_inputs}'
+    )
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def buffy_config_show() -> str:
+    """Return the current connector configuration (blocked apps, budget, etc.)."""
+    from desktop_state import config_path
+    path = config_path()
+    if not path.exists():
+        return 'No config file yet. Create ~/.buffy-desktop/config.json to customise.\nSchema: {"blocked_apps": ["app.exe"], "confirmation_budget": 0}'
+    try:
+        return path.read_text(encoding='utf-8')
+    except OSError as e:
+        return f'Could not read config: {e}'
+
+
+@server.tool()
+async def buffy_config_update(
+    blocked_apps: list[str] | None = None,
+    confirmation_budget: int | None = None,
+    privacy_mode: bool | None = None,
+) -> str:
+    """Update the connector configuration. Pass only the fields you want to change.
+
+    blocked_apps: exe names (lowercase) that must require manual control.
+    confirmation_budget: pause after N consecutive input actions (0 = unlimited).
+    privacy_mode: true disables the session log, audit log, and crash reports.
+    """
+    from desktop_state import config_path
+    path = config_path()
+    current = {}
+    if path.exists():
+        try:
+            current = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            pass
+    if blocked_apps is not None:
+        current['blocked_apps'] = [str(a).strip().casefold() for a in blocked_apps if str(a).strip()]
+    if confirmation_budget is not None:
+        current['confirmation_budget'] = int(confirmation_budget)
+    if privacy_mode is not None:
+        current['privacy_mode'] = bool(privacy_mode)
+    try:
+        path.write_text(json.dumps(current, indent=2) + '\n', encoding='utf-8')
+    except OSError as e:
+        return f'Could not write config: {e}'
+    return f'Config updated: {json.dumps(current, indent=2)}'
+
+
+TEXT_CONTROL_TYPES = ('Edit', 'Document')
+
+
+def _focused_text_control(controls):
+    for item in controls:
+        if item.focused and item.element_info.control_type in TEXT_CONTROL_TYPES:
+            return item
+    return None
+
+
+def read_control_text(control) -> str:
+    """Read text from a control with ValuePattern, or TextPattern for Document controls."""
+    try:
+        value = control.get_value()
+        if value is not None and str(value):
+            return str(value)
+    except (AttributeError, COMError, com_error, OSError):
+        pass
+    try:
+        wrapper = control if hasattr(control, 'iface_text') else UIAWrapper(UIAElementInfo(control.element))
+        text = wrapper.iface_text.DocumentRange.GetText(-1)
+        if text:
+            return str(text).rstrip('\r\n')
+    except (AttributeError, COMError, com_error, OSError):
+        pass
+    return ''
+
+
+@server.tool()
+@requires_control
+async def carry_text(frame_id: str, label: str | None = None) -> str:
+    """Read text from the currently focused Edit control and hold it for pasting later.
+
+    The text is stored in connector-local memory until paste_text consumes it.
+    This lets you copy from one window and paste into another without using
+    the Windows clipboard.
+
+    If `label` is provided, it must match the focused control's accessibility
+    name (case-insensitive) — a safety check against reading the wrong field.
+    """
+    global _latest_frame
+    frame = _latest_frame
+    if frame is None or frame.id != frame_id:
+        raise RuntimeError('Use a fresh frame ID from observe_window.')
+    validate_frame(frame)
+    handle, title, controls = await asyncio.to_thread(active_controls)
+    if handle != frame.handle:
+        raise RuntimeError('The active window changed. Observe again.')
+    # Find the focused Edit or Document control.
+    focused = _focused_text_control(controls)
+    if focused is None:
+        return 'No Edit or Document control is currently focused. Click into a text field first.'
+    if label is not None and focused.element_info.name.strip().casefold() != label.strip().casefold():
+        raise ValueError(
+            f'Focused control is {focused.element_info.name!r}, not {label!r}. '
+            f'Click into the intended field and retry.')
+    text = read_control_text(focused)
+    if not text:
+        return f'Could not read text from {focused.element_info.name!r}. The control may be empty or not expose text.'
+    clipboard.store(text, 'carry_text')
+    return f'Stored {len(text)} characters from {focused.element_info.name!r}. Use paste_text to insert it.'
+
+
+@server.tool()
+@requires_control
+async def paste_text() -> str:
+    """Insert the text previously stored by carry_text into the currently focused Edit.
+
+    The stored text is consumed (cleared) after this call. If no text is held,
+    returns an error.
+    """
+    text = clipboard.consume()
+    if text is None:
+        return 'No text is held. Use carry_text first to read from a field.'
+    handle = user32.GetForegroundWindow()
+    if not handle:
+        raise RuntimeError('Windows has no active window.')
+    _handle, _title, controls_list = await asyncio.to_thread(active_controls)
+    focused = _focused_text_control(controls_list)
+    if focused is None:
+        # Restore the text for retry.
+        clipboard.store(text, 'paste_text')
+        return 'No Edit or Document control is focused. Click into a text field and retry. (Text preserved.)'
+    # Select all, then paste.
+    send(shortcut_events('Ctrl+A', None, None))
+    await asyncio.sleep(.02)
+    await type_unicode(text)
+    await asyncio.sleep(.02)
+    return f'Pasted {len(text)} characters into {focused.element_info.name!r}.'
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def clipboard_status() -> str:
+    """Return the state of the connector-local clipboard (carry_text buffer)."""
+    text, written_at, source = clipboard.peek()
+    if text is None:
+        return 'No text is held.'
+    age = clipboard.age_seconds
+    return (f'Holding {len(text)} characters from {source!r}.\n'
+            f'Written {age:.1f}s ago. First 80 chars: {text[:80]!r}')
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def check_for_updates() -> str:
+    """Check for a newer release and return the upgrade command if found."""
+    try:
+        import urllib.request
+        with urllib.request.urlopen('https://raw.githubusercontent.com/namanstudiox/buffy-desktop/main/VERSION', timeout=3) as resp:
+            remote_version = resp.read().decode('ascii').strip()
+    except Exception as e:
+        return f'Update check failed: {e}'
+    if remote_version > RELEASE:
+        return (f'A newer version is available: {remote_version} (current: {RELEASE}).\n'
+                f'Upgrade: git pull && py -3.13 setup_local.py')
+    return f'Up to date. Current version: {RELEASE}'
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def list_available_tools() -> str:
+    """Return the list of tools available in this connector session.
+
+    Useful for debugging the strict tool allowlist.
+    """
+    allowlist = globals()['_tool_allowlist']
+    if allowlist is None:
+        return 'All tools are enabled.'
+    return f'Allowed tools: {sorted(allowlist)}'
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 

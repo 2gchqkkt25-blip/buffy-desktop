@@ -262,6 +262,33 @@ class RecentFilesTests(Base):
             self.assertIn('report.docx', lines[0])
 
 
+class ConfigPrivacyTests(Base):
+    async def test_config_update_sets_privacy_mode(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'config.json'
+            with patch('desktop_state.config_path', return_value=path):
+                await desktop.buffy_config_update(privacy_mode=True)
+            self.assertIn('"privacy_mode": true', path.read_text(encoding='utf-8'))
+
+
+class PrivacyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_logs_mode_writes_no_session_or_audit_files(self):
+        import sys
+        with TemporaryDirectory() as folder:
+            env = dict(os.environ)
+            env['BUFFY_DATA_DIR'] = folder
+            params = StdioServerParameters(command=sys.executable,
+                                           args=[str(Path(desktop.__file__)), '--no-logs'], env=env)
+            async with stdio_client(params) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    status = await session.call_tool('desktop_status', {})
+                    self.assertIn('Privacy mode: logs off', status.content[0].text)
+            self.assertFalse((Path(folder) / 'sessions').exists())
+            self.assertFalse((Path(folder) / 'audit').exists())
+            self.assertFalse((Path(folder) / 'shutdown.json').exists())
+
+
 class HoldKeyTests(Base):
     async def test_key_down_and_up_send_single_events(self):
         with patch.object(desktop, 'send') as send:
@@ -518,6 +545,34 @@ class IdleFixTests(Base):
         with patch.object(desktop, 'async_grab', grabs), patch.object(desktop, 'time', fake_time):
             result = await desktop.wait_for_idle(2000)
         self.assertIn('Screen is still', result)
+
+
+class TextControlTests(Base):
+    async def test_carry_and_paste_accept_document_controls(self):
+        control = types.SimpleNamespace(
+            focused=True, element_info=types.SimpleNamespace(control_type='Document', name='Text editor'))
+        frame = desktop.WindowFrame('f', 41, (0, 0, 400, 300), (400, 300), time.monotonic() + 10)
+        with (patch.object(desktop, '_latest_frame', frame),
+              patch.object(desktop, 'validate_frame'),
+              patch.object(desktop, 'active_controls', return_value=(41, 'Untitled - Notepad', [control])),
+              patch.object(desktop, 'read_control_text', return_value='Buffy test')):
+            carried = await desktop.carry_text('f')
+        self.assertIn('Stored 10 characters', carried)
+        with (patch.object(desktop, 'active_controls', return_value=(41, 'Untitled - Notepad', [control])),
+              patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop, 'send'),
+              patch.object(desktop, 'type_unicode', new_callable=AsyncMock) as typed):
+            pasted = await desktop.paste_text()
+        self.assertIn('Pasted 10 characters', pasted)
+        typed.assert_awaited_once_with('Buffy test')
+
+    async def test_visible_change_ignores_tiny_change(self):
+        before = Image.new('RGB', (100, 100), 'white')
+        after = before.copy()
+        after.putpixel((10, 10), (0, 0, 0))
+        self.assertFalse(desktop._visible_change(before, after))
+        after.paste('black', (10, 10, 60, 60))
+        self.assertTrue(desktop._visible_change(before, after))
 
 
 if __name__ == '__main__':
