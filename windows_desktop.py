@@ -1084,6 +1084,93 @@ async def list_apps(query: str) -> str:
     return '\n'.join(names[:40]) or 'No installed apps match.'
 
 
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def recent_files(limit: Annotated[int, Field(ge=1, le=50)] = 20) -> str:
+    """List recently opened files from the Windows Recent folder, newest first."""
+    folder = Path(os.environ.get('APPDATA', '')) / 'Microsoft' / 'Windows' / 'Recent'
+    if not folder.is_dir():
+        return 'The Windows Recent folder was not found.'
+    entries = []
+    for path in folder.glob('*.lnk'):
+        try:
+            entries.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    entries.sort(reverse=True)
+    if not entries:
+        return 'No recent files were found.'
+    try:
+        shell = Dispatch('WScript.Shell')
+    except Exception:
+        shell = None
+    lines = []
+    for mtime, path in entries[:limit]:
+        target = ''
+        if shell is not None:
+            try:
+                target = shell.CreateShortcut(str(path)).TargetPath
+            except Exception:
+                target = ''
+        when = time.strftime('%Y-%m-%d %H:%M', time.localtime(mtime))
+        lines.append(f'{when}  {target or path.stem}')
+    return '\n'.join(lines)
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def list_files(path: str) -> str:
+    """List the files and folders in one folder path."""
+    return await asyncio.to_thread(file_ops.list_files, path)
+
+
+@server.tool()
+@requires_control
+async def copy_file(source: str, destination: str) -> str:
+    """Copy one file to a new path or into a folder. Fails if the target already exists."""
+    return await asyncio.to_thread(file_ops.copy_file, source, destination)
+
+
+@server.tool()
+@requires_control
+async def move_file(source: str, destination: str) -> str:
+    """Move one file or folder to a new path or into a folder. Fails if the target already exists."""
+    return await asyncio.to_thread(file_ops.move_file, source, destination)
+
+
+@server.tool()
+@requires_control
+async def rename_file(path: str, new_name: str) -> str:
+    """Rename one file or folder in its current folder."""
+    return await asyncio.to_thread(file_ops.rename_file, path, new_name)
+
+
+@server.tool()
+@requires_control
+async def delete_file(path: str) -> str:
+    """Send one file or folder to the Recycle Bin so the user can restore it."""
+    return await asyncio.to_thread(file_ops.delete_file, path)
+
+
+@server.tool()
+@requires_control
+async def make_folder(path: str) -> str:
+    """Create a folder at a path, including missing parent folders."""
+    return await asyncio.to_thread(file_ops.make_folder, path)
+
+
+@server.tool()
+@requires_control
+@changes_desktop
+async def open_in_explorer(path: str) -> str:
+    """Open File Explorer at a folder path so the user can see the files."""
+    folder = Path(os.path.expandvars(path.strip())).expanduser().resolve()
+    if not folder.is_dir():
+        raise ValueError(f'Folder does not exist: {folder}')
+    os.startfile(str(folder))
+    return f'Opened {folder} in File Explorer.'
+
+
 @server.tool()
 @requires_control
 @changes_desktop

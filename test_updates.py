@@ -132,6 +132,76 @@ class LockTests(unittest.TestCase):
             desktop._locked_paused = False
 
 
+class RecentFilesTests(Base):
+    async def test_lists_newest_first(self):
+        with TemporaryDirectory() as folder:
+            recent = Path(folder) / 'Microsoft' / 'Windows' / 'Recent'
+            recent.mkdir(parents=True)
+            old = recent / 'old.lnk'
+            new = recent / 'new.lnk'
+            old.write_bytes(b'')
+            new.write_bytes(b'')
+            os.utime(old, (1000, 1000))
+            os.utime(new, (2000, 2000))
+            shell = MagicMock()
+            shell.CreateShortcut.return_value.TargetPath = 'C:\\docs\\report.docx'
+            with patch.dict(os.environ, {'APPDATA': folder}), patch.object(desktop, 'Dispatch', return_value=shell):
+                result = await desktop.recent_files(5)
+            lines = result.splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertIn('report.docx', lines[0])
+
+
+class FileToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_list_copy_move_rename_folder(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'a.txt').write_text('hello', encoding='utf-8')
+            (root / 'sub').mkdir()
+            listing = await desktop.list_files(folder)
+            self.assertEqual(listing.splitlines(), ['sub' + os.sep, 'a.txt'])
+            await desktop.make_folder(str(root / 'new' / 'deep'))
+            self.assertIn('Copied', await desktop.copy_file(str(root / 'a.txt'), str(root / 'new')))
+            self.assertTrue((root / 'new' / 'a.txt').exists())
+            self.assertIn('Moved', await desktop.move_file(str(root / 'new' / 'a.txt'), str(root / 'moved.txt')))
+            self.assertIn('Renamed', await desktop.rename_file(str(root / 'moved.txt'), 'b.txt'))
+            self.assertTrue((root / 'b.txt').exists())
+            with self.assertRaisesRegex(ValueError, 'already exists'):
+                await desktop.copy_file(str(root / 'b.txt'), str(root / 'b.txt'))
+
+    async def test_delete_uses_recycle_bin(self):
+        import file_ops
+        with TemporaryDirectory() as folder:
+            target = Path(folder) / 'old.txt'
+            target.write_text('x', encoding='utf-8')
+            calls = []
+
+            class FakeShell:
+                def SHFileOperationW(self, pointer):
+                    calls.append(pointer)
+                    return 0
+
+            with patch.object(file_ops.ct, 'windll', create=True) as windll:
+                windll.shell32 = FakeShell()
+                result = await desktop.delete_file(str(target))
+            self.assertIn('Recycle Bin', result)
+            self.assertEqual(len(calls), 1)
+            struct = calls[0]._obj
+            self.assertEqual((struct.wFunc, struct.fFlags & 0x40), (3, 0x40))
+
+
+class OpenExplorerTests(Base):
+    async def test_open_in_explorer(self):
+        with TemporaryDirectory() as folder, patch.object(desktop.os, 'startfile', create=True) as start:
+            result = await desktop.open_in_explorer(folder)
+            start.assert_called_once_with(str(Path(folder).resolve()))
+        self.assertIn('File Explorer', result)
+
+    async def test_missing_folder_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Folder does not exist'):
+            await desktop.open_in_explorer('C:/definitely/missing/buffy-folder')
+
+
 class InputFixTests(Base):
     async def test_type_text_uses_clipboard_paste_and_restores(self):
         with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
