@@ -1496,6 +1496,118 @@ async def list_controls() -> str:
 _UI_TREE_CHAR_LIMIT = 9000
 
 
+def _ui_text(value: str, limit: int = 140) -> str:
+    text = ' '.join((value or '').split())
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
+def active_ui_tree(max_nodes: int = 800):
+    """Read the active window UI Automation tree; parent links come from RuntimeId prefixes."""
+    handle = user32.GetForegroundWindow()
+    if not handle:
+        raise RuntimeError('Windows has no active window.')
+    automation = IUIA()
+    api, ids = automation.iuia, automation.UIA_dll
+    request = api.CreateCacheRequest()
+    for key in ('Name', 'ControlType', 'IsEnabled', 'IsOffscreen', 'IsPassword',
+                'BoundingRectangle', 'HasKeyboardFocus', 'RuntimeId', 'AutomationId'):
+        request.AddProperty(getattr(ids, 'UIA_' + key + 'PropertyId'))
+    root = api.ElementFromHandle(handle)
+    items = root.FindAllBuildCache(ids.TreeScope_Subtree, api.ControlViewCondition, request)
+    truncated = items.Length > max_nodes
+    nodes, seen = [], set()
+    for index in range(min(items.Length, max_nodes)):
+        if index % 64 == 0:
+            check_control()
+        item = items.GetElement(index)
+        raw_id = item.GetCachedPropertyValue(ids.UIA_RuntimeIdPropertyId)
+        if not isinstance(raw_id, (list, tuple)) or not raw_id:
+            continue
+        identity = tuple(raw_id)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        rect = item.CachedBoundingRectangle
+        password = bool(item.CachedIsPassword)
+        try:
+            automation_id = item.GetCachedPropertyValue(ids.UIA_AutomationIdPropertyId) or ''
+        except (COMError, com_error, AttributeError):
+            automation_id = ''
+        nodes.append({
+            'rid': identity,
+            'name': '[password]' if password else _ui_text(item.CachedName),
+            'type': automation.known_control_type_ids.get(item.CachedControlType, ''),
+            'rect': (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)),
+            'enabled': bool(item.CachedIsEnabled),
+            'offscreen': bool(item.CachedIsOffscreen),
+            'focused': bool(item.CachedHasKeyboardFocus),
+            'password': password,
+            'automation_id': '' if password else _ui_text(str(automation_id), 80),
+        })
+    nodes.sort(key=lambda node: node['rid'])
+    if user32.GetForegroundWindow() != handle:
+        raise RuntimeError('Window changed while reading the UI tree. Observe again.')
+    return handle, nodes, truncated
+
+
+def format_ui_tree(title: str, nodes: list[dict], truncated: bool = False) -> str:
+    """Render UIA nodes as indented lines with parent indexes and screen rectangles."""
+    lines = [f'Active window: {title}']
+    if not nodes:
+        lines.append('Windows did not supply any UI Automation elements for this window. '
+                     'Fall back to observe_window or read_screen.')
+        return '\n'.join(lines)
+    by_rid = {node['rid']: i for i, node in enumerate(nodes)}
+    stack: list[tuple] = []
+    for i, node in enumerate(nodes):
+        rid = node['rid']
+        while stack and (len(stack[-1]) >= len(rid) or rid[:len(stack[-1])] != stack[-1]):
+            stack.pop()
+        parent = by_rid.get(stack[-1]) if stack else None
+        depth = len(stack)
+        stack.append(rid)
+        rect = node['rect']
+        line = (f'{"  " * depth}[{i}]' + (f' (parent {parent})' if parent is not None else '')
+                + f' {node["type"]}: {node["name"]} rect=({rect[0]},{rect[1]},{rect[2]},{rect[3]})')
+        flags = [label for label, on in (('focused', node['focused']), ('disabled', not node['enabled']),
+                                         ('offscreen', node['offscreen']), ('password', node['password'])) if on]
+        if flags:
+            line += ' [' + ', '.join(flags) + ']'
+        if node['automation_id']:
+            line += f' id={node["automation_id"]}'
+        lines.append(line)
+    if truncated:
+        lines.append(f'Truncated to {len(nodes)} of the window tree. Raise max_nodes or inspect a smaller window.')
+    text = '\n'.join(lines)
+    if len(text) > _UI_TREE_CHAR_LIMIT:
+        cutoff = text.rfind('\n', 0, _UI_TREE_CHAR_LIMIT)
+        text = (text[:cutoff if cutoff > 0 else _UI_TREE_CHAR_LIMIT]
+                + '\n... Output truncated. Lower max_nodes or inspect a smaller window.')
+    return text
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def ui_tree(max_nodes: Annotated[int, Field(ge=1, le=2000)] = 800) -> str:
+    """Dump the active window full Windows UI Automation tree: control names, types,
+    screen rectangles, flags, and parent-child links (indent plus parent index).
+    Use this before a screenshot when you need exact named controls. Fall back to
+    observe_window or read_screen when the tree is empty or an app hides its controls."""
+    handle = user32.GetForegroundWindow()
+    if not handle:
+        raise RuntimeError('Windows has no active window.')
+    title = visible_title(handle) or '(untitled)'
+    highlight(handle)
+    try:
+        observed, nodes, truncated = await asyncio.to_thread(active_ui_tree, max_nodes)
+        if observed != handle or user32.GetForegroundWindow() != handle:
+            raise RuntimeError('The active window changed. Check it again.')
+    except (OSError, AttributeError, COMError, com_error) as error:
+        return (f'Active window: {title}\nWindows did not supply a UI Automation tree ({error}). '
+                'Fall back to observe_window or read_screen.')
+    return format_ui_tree(title, nodes, truncated)
+
+
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 @requires_control
 async def window_status(include_text: bool = True) -> str:
