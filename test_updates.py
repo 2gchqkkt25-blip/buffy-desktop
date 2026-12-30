@@ -85,6 +85,40 @@ class WindowTests(Base):
                 await desktop.close_window('Same')
 
 
+class FindTextTests(Base):
+    async def test_find_text_reports_window_and_control(self):
+        with (patch.object(desktop, 'visible_windows', return_value=[(5, 'Settings')]),
+              patch.object(desktop, '_window_text_controls',
+                           return_value=[('Save changes', 'Button', (1, 2, 3, 4))])):
+            result = await desktop.find_text('save')
+        self.assertIn('Settings', result)
+        self.assertIn('Button: Save changes', result)
+
+    async def test_find_text_reports_no_match(self):
+        with (patch.object(desktop, 'visible_windows', return_value=[(5, 'Settings')]),
+              patch.object(desktop, '_window_text_controls', return_value=[])):
+            result = await desktop.find_text('not here')
+        self.assertIn('No visible window', result)
+
+
+class WaitForTextTests(Base):
+    async def test_wait_for_text_finds_accessibility_text(self):
+        control = types.SimpleNamespace(element_info=types.SimpleNamespace(name='Saved successfully'))
+        with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop.win32gui, 'GetWindowText', return_value='Doc'),
+              patch.object(desktop, 'active_controls', return_value=(41, 'Doc', [control]))):
+            result = await desktop.wait_for_text('saved', timeout_ms=200)
+        self.assertIn('Found', result)
+
+    async def test_wait_for_text_times_out(self):
+        with (patch.object(desktop.user32, 'GetForegroundWindow', return_value=41),
+              patch.object(desktop.win32gui, 'GetWindowText', return_value='Doc'),
+              patch.object(desktop, 'active_controls', return_value=(41, 'Doc', [])),
+              patch.object(desktop, 'async_grab', new=AsyncMock(side_effect=RuntimeError('skip ocr')))):
+            result = await desktop.wait_for_text('missing', timeout_ms=0)
+        self.assertIn('Did not find', result)
+
+
 class ClipboardHistoryTests(unittest.TestCase):
     def test_history_is_bounded_and_newest_first(self):
         state = clipboard_state.ClipboardState(history_limit=3)
@@ -242,6 +276,25 @@ class FileToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((struct.wFunc, struct.fFlags & 0x40), (3, 0x40))
 
 
+class WaitToolTests(Base):
+    async def test_sleep_returns(self):
+        self.assertEqual(await desktop.sleep(0), 'Waited 0 seconds.')
+
+    async def test_wait_for_window_finds_and_times_out(self):
+        with patch.object(desktop, 'visible_windows', return_value=[(5, 'Notepad')]):
+            self.assertIn('Window opened', await desktop.wait_for_window('notepad', 100))
+        with patch.object(desktop, 'visible_windows', return_value=[(5, 'Other')]):
+            self.assertIn('No window titled', await desktop.wait_for_window('Notepad', 0))
+
+    async def test_wait_for_idle_detects_still_screen(self):
+        grabs = AsyncMock(return_value=Image.new('RGB', (64, 64), 'black'))
+        ticks = iter([0, 0.6, 0.7, 1.2])
+        fake_time = types.SimpleNamespace(monotonic=lambda: next(ticks), perf_counter=time.perf_counter)
+        with patch.object(desktop, 'async_grab', grabs), patch.object(desktop, 'time', fake_time):
+            result = await desktop.wait_for_idle(2000)
+        self.assertIn('Screen is still', result)
+
+
 class OpenExplorerTests(Base):
     async def test_open_in_explorer(self):
         with TemporaryDirectory() as folder, patch.object(desktop.os, 'startfile', create=True) as start:
@@ -374,6 +427,20 @@ class PointerReuseTests(Base):
         self.assertEqual((point.x, point.y), (10, 20))
         self.assertIsNotNone(fresh.crop_tiles)
         image.close()
+
+
+class IdleFixTests(Base):
+    async def test_tiny_caret_change_counts_as_still(self):
+        still = Image.new('RGB', (64, 64), 'black')
+        caret = still.copy()
+        caret.putpixel((30, 30), (255, 255, 255))
+        caret.putpixel((30, 31), (255, 255, 255))
+        grabs = AsyncMock(side_effect=[still, caret, caret, caret])
+        ticks = iter([0, 0.6, 0.7, 1.2])
+        fake_time = types.SimpleNamespace(monotonic=lambda: next(ticks, 10), perf_counter=time.perf_counter)
+        with patch.object(desktop, 'async_grab', grabs), patch.object(desktop, 'time', fake_time):
+            result = await desktop.wait_for_idle(2000)
+        self.assertIn('Screen is still', result)
 
 
 if __name__ == '__main__':

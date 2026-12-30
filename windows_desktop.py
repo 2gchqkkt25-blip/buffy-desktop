@@ -1695,6 +1695,110 @@ def _window_text_controls(handle: int, max_items: int = 800) -> list[tuple[str, 
     return result
 
 
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def find_text(text: str) -> str:
+    """Search all visible windows for a phrase and return which window and control contains it."""
+    query = text.strip()
+    if not 1 <= len(query) <= 100 or not query.isprintable():
+        raise ValueError('Provide a phrase of 1–100 printable characters.')
+    needle = _normalize_phrase(query)
+    matches: list[str] = []
+    for handle, title in visible_windows()[:25]:
+        if needle in _normalize_phrase(title):
+            matches.append(f'{title}  (window title)')
+        try:
+            controls = await asyncio.to_thread(_window_text_controls, handle)
+        except (OSError, AttributeError, COMError, com_error):
+            controls = []
+        for name, ctype, rect in controls:
+            if needle in _normalize_phrase(name):
+                matches.append(f'{title}  — {ctype}: {name}  bounds=({rect[0]},{rect[1]})..({rect[2]},{rect[3]})')
+                if len(matches) >= 30:
+                    break
+        if len(matches) >= 30:
+            break
+    if not matches:
+        return f'No visible window contains {query!r}.'
+    return f'Found {query!r} in {len(matches)} place(s):\n' + '\n'.join(matches[:30])
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def wait_for_text(text: str, timeout_ms: Annotated[int, Field(ge=0, le=60000)] = 5000) -> str:
+    """Wait until a phrase appears in the active window, using accessibility names and OCR."""
+    import screen_text
+    query = text.strip()
+    if not 1 <= len(query) <= 100 or not query.isprintable():
+        raise ValueError('Provide a phrase of 1–100 printable characters.')
+    needle = _normalize_phrase(query)
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    with session_state('waiting'):
+        while True:
+            check_control()
+            handle = user32.GetForegroundWindow()
+            if not handle:
+                raise RuntimeError('Windows has no active window.')
+            title = visible_title(handle) or '(untitled)'
+            found = False
+            try:
+                observed, _title, controls = await asyncio.to_thread(active_controls)
+                if observed == handle:
+                    names = '\n'.join(item.element_info.name for item in controls)
+                    if needle in _normalize_phrase(names) or needle in _normalize_phrase(title):
+                        found = True
+            except (OSError, AttributeError, COMError, com_error):
+                pass
+            if not found:
+                try:
+                    bounds = visible_bounds(handle)
+                    with await async_grab(bounds) as image:
+                        lines, _ = await screen_text.recognize(image)
+                    if screen_text.find_phrase(lines, query):
+                        found = True
+                except (OSError, RuntimeError, TimeoutError, ValueError, win32gui.error):
+                    pass
+            if found:
+                return f'Found {query!r} in the active window: {title}.'
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return f'Did not find {query!r} within {timeout_ms} ms. Active window: {title}.'
+            await asyncio.sleep(min(0.25, remaining))
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def sleep(seconds: Annotated[float, Field(ge=0, le=60)] = 1.0) -> str:
+    """Pause for a number of seconds without touching the screen."""
+    deadline = time.monotonic() + seconds
+    with session_state('waiting'):
+        while True:
+            check_control()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return f'Waited {seconds:g} seconds.'
+            await asyncio.sleep(min(0.1, remaining))
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def wait_for_window(title: str, timeout_ms: Annotated[int, Field(ge=0, le=60000)] = 10000) -> str:
+    """Wait until a window with this exact title opens, then return."""
+    wanted = title.strip().casefold()
+    if not wanted:
+        raise ValueError('Provide a window title.')
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    with session_state('waiting'):
+        while True:
+            check_control()
+            if any(name.casefold() == wanted for _, name in visible_windows()):
+                return f'Window opened: {title}.'
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return f'No window titled {title!r} opened within {timeout_ms} ms.'
+            await asyncio.sleep(min(0.15, remaining))
+
+
 def _visible_change(before: Image.Image, after: Image.Image, min_pixels: int = 150) -> bool:
     """Return True when the images differ by more than a tiny change, such as a caret blink."""
     from PIL import ImageChops
@@ -1708,6 +1812,34 @@ def _visible_change(before: Image.Image, after: Image.Image, min_pixels: int = 1
             with gray.point(lambda value: 255 if value > 24 else 0) as mask:
                 box = mask.getbbox()
             return box is not None and (box[2] - box[0]) * (box[3] - box[1]) > 1500
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@requires_control
+async def wait_for_idle(timeout_ms: Annotated[int, Field(ge=0, le=60000)] = 5000) -> str:
+    """Wait until the screen stops changing for about half a second, or the timeout ends."""
+    start = time.monotonic()
+    deadline = start + timeout_ms / 1000.0
+    previous = None
+    stable_since = None
+    with session_state('waiting'):
+        while True:
+            check_control()
+            current = await async_grab()
+            changed = previous is not None and _visible_change(previous, current, min_pixels=800)
+            if previous is None or changed:
+                previous = current.copy()
+            now = time.monotonic()
+            if not changed:
+                if stable_since is None:
+                    stable_since = now
+                elif now - stable_since >= 0.5:
+                    return f'Screen is still after {round((now - start) * 1000)} ms.'
+            else:
+                stable_since = None
+            if now >= deadline:
+                return f'Screen is still changing after {timeout_ms} ms.'
+            await asyncio.sleep(0.1)
 
 
 CLICKABLE_CONTROLS = {'Button', 'ListItem', 'TreeItem', 'MenuItem', 'TabItem', 'Hyperlink',
