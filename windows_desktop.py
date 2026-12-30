@@ -2895,6 +2895,152 @@ async def smart_action(
 
 
 # ---------------------------------------------------------------------------
+# New tools added in 2.0.2
+# ---------------------------------------------------------------------------
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def buffy_debug() -> str:
+    """Return low-level connector state for debugging. No screenshot, no input."""
+    snap = _counters.snapshot()
+    return (
+        f'Buffy Desktop {RELEASE}\n'
+        f'Mode: {session.mode} | Stopped: {session.stopped} | Paused: {paused()}\n'
+        f'Lock: {session.locked} | Zones: {session.zones} | Tray: {session.tray}\n'
+        f'Shortcuts: {sorted(session.shortcuts)} | Hotkey registered: {hotkey_registered()}\n'
+        f'History ({len(session.history)}): {list(session.history)[-6:]}\n'
+        f'Undo stack size: {len(_undo_stack)}\n'
+        f'Consecutive inputs since last pause: {_consecutive_inputs}\n'
+        f'Confirmation budget: {load_confirmation_budget()}\n'
+        f'Blocked apps: {sorted(load_blocked_apps())}\n'
+        f'Perceptual hashing: {_use_perceptual}\n'
+        f'Privacy mode: {_privacy_mode} | Locked screen paused: {_locked_paused}\n'
+        f'Plugins: {_loaded_plugins or "none"}\n'
+        f'Frame pointer: {_latest_frame.id if _latest_frame else None}\n'
+        f'Active step: {_active_step.get().id if _active_step.get() else None}\n'
+        f'Uptime {snap["uptime_seconds"]}s | {snap["total_calls"]} calls | '
+        f'last {snap["last_call_ms"]}ms | longest {snap["longest_call_ms"]}ms\n'
+        f'Errors by tool: {snap["errors_by_tool"]}\n'
+        f'Events: {snap["events"]}'
+    )
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def suggested_next() -> str:
+    """Read the connector state and suggest one concrete next action.
+
+    Use this when you are unsure what to do next. The suggestion is derived
+    from the active frame, lock, masks, mode, and recent history.
+    """
+    global _latest_frame
+    if session.stopped:
+        return 'Connector is stopped. Ask the user to restart it in Freebuff.'
+    if paused():
+        return f'Desktop control is paused. Ask the user to press {PAUSE_SHORTCUT} to resume.'
+    if session.zones:
+        return 'Masks are active. Use observe_window or read_screen for observation within unmasked regions.'
+    if session.locked:
+        return 'Window lock is on. Use desktop_step or observe_window within the locked window.'
+    if _latest_frame is None:
+        return 'No active frame. Start with observe_window(include_controls=false) for a fast overview.'
+    age = time.monotonic() - _latest_frame.expires + DEFAULT_FRAME_TTL
+    if age > 60:
+        return 'The active frame is stale. Run observe_window to refresh it.'
+    if session.mode == 'Observe':
+        return 'Observe mode blocks input. Use observe_window or read_screen only.'
+    return 'The connector is ready. Continue with the next action your plan requires, or ask the user.'
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def buffy_undo() -> str:
+    """Undo the last input action if an inverse is available.
+
+    Clicks, moves, scrolls and drags are reversible. Typing falls back to
+    Ctrl+Z on the active window. Returns a message describing what was done
+    or why undo is unavailable.
+    """
+    if not _undo_stack:
+        return 'Nothing to undo: no reversible action has run in this session.'
+    entry = _undo_stack.pop()
+    tool_name = entry['tool']
+    kwargs = entry['kwargs']
+    try:
+        if tool_name == 'move':
+            await async_glide_cursor(screen_point(kwargs['x'], kwargs['y']))
+            return f'Pointer moved back to ({kwargs["x"]}, {kwargs["y"]}).'
+        if tool_name == 'scroll':
+            flag = 0x0800 if kwargs['axis'] == 'vertical' else 0x1000
+            delta = 120 if kwargs['steps'] > 0 else -120
+            for _ in range(abs(kwargs['steps'])):
+                send([mouse_event(flag, delta)])
+                await asyncio.sleep(0)
+            return f'Scrolled back {kwargs["steps"]} steps {kwargs["axis"]}ally.'
+        if tool_name == 'drag':
+            await async_glide_cursor(screen_point(kwargs['start_x'], kwargs['start_y']))
+            send([mouse_event(0x0002)])
+            try:
+                await async_glide_cursor(screen_point(kwargs['end_x'], kwargs['end_y']), dragging=True)
+            finally:
+                send([mouse_event(0x0004)], releasing=True)
+            return f'Drag reverted from ({kwargs["start_x"]},{kwargs["start_y"]}) to ({kwargs["end_x"]},{kwargs["end_y"]}).'
+        if tool_name == 'press_key':
+            send(shortcut_events(kwargs.get('key'), kwargs.get('modifiers'), None))
+            return f'Sent {kwargs.get("modifiers", [])}+{kwargs["key"]} to undo typing.'
+        return f'Undo for {tool_name} is not implemented in this build.'
+    except (RuntimeError, OSError, ValueError) as error:
+        return f'Undo failed: {error}. Observe and take over manually.'
+
+
+@server.tool()
+@requires_control
+async def fill_form(
+    frame_id: str,
+    fields: Annotated[dict[str, str], Field(description='Map of visible labels to values to type.')]
+) -> str:
+    """Type a value into every Edit control whose accessibility name matches a key.
+
+    Use this to fill forms quickly instead of issuing one smart_action per
+    field. Each field must match exactly one Edit control; ambiguous or
+    missing fields are reported in the response text.
+    """
+    global _latest_frame
+    frame = _latest_frame
+    if frame is None or frame.id != frame_id:
+        raise RuntimeError('Use a fresh frame ID from observe_window.')
+    validate_frame(frame)
+    handle, title, controls = await asyncio.to_thread(active_controls)
+    if handle != frame.handle:
+        raise RuntimeError('The active window changed. Observe again.')
+    edits = {
+        item.element_info.name.strip().casefold(): live_control(item)
+        for item in controls
+        if item.element_info.control_type == 'Edit' and item.element_info.name.strip()
+    }
+    filled = []
+    missing = []
+    ambiguous = []
+    for label, value in fields.items():
+        validate_text(value)
+        key = label.strip().casefold()
+        match = edits.get(key)
+        if match is None:
+            missing.append(label)
+            continue
+        await activate_target(handle, title, match, 'click')
+        # Select all, then type.
+        send(shortcut_events('Ctrl+A', None, None))
+        await asyncio.sleep(.02)
+        await type_unicode(value)
+        await asyncio.sleep(.02)
+        filled.append(label)
+    _latest_frame = None
+    if missing:
+        return (f'Filled {len(filled)} field(s): {", ".join(filled)}. '
+                f'Missing controls: {", ".join(missing)}.')
+    return f'Filled {len(filled)} field(s): {", ".join(filled)}.'
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
