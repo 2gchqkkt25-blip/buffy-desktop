@@ -56,4 +56,4 @@ jobs:
         run: |
           ditto -x -k dist/buffy-desktop-macos-arm64.zip dist/unzipped
           runtime="dist/unzipped/buffy-desktop-macos-arm64/runtime/python/bin/python3"
-          "$runtime" -m unittest -v test_macos
+          "$runtime" -m unittest -v test_macos test_permissions
