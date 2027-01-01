@@ -57,6 +57,26 @@ class SetupTests(unittest.TestCase):
             self.assertNotIn('.venv', config['command'])
             self.assertEqual(config['args'], [(checkout / 'macos_desktop.py').resolve().as_posix(), '--release', '1.3'])
 
+    def test_install_command_clears_quarantine_before_bundled_python(self):
+        script = (Path(__file__).resolve().parent / 'Install.command').read_text(encoding='utf-8')
+        clear = script.index('/usr/bin/xattr -dr com.apple.quarantine')
+        run = script.index('"$PY" -c')
+        self.assertLess(clear, run, 'Clear the macOS quarantine before starting the bundled Python.')
+        self.assertIn('"$PWD"', script)
+
+    def test_clear_quarantine_runs_xattr_on_macos(self):
+        with patch.object(setup_local.sys, 'platform', 'darwin'), \
+             patch.object(setup_local.subprocess, 'run') as run:
+            setup_local.clear_quarantine(Path('/tmp/buffy'))
+        args = run.call_args[0][0]
+        self.assertEqual(args, ['/usr/bin/xattr', '-dr', 'com.apple.quarantine', '/tmp/buffy'])
+
+    def test_clear_quarantine_does_nothing_elsewhere(self):
+        with patch.object(setup_local.sys, 'platform', 'win32'), \
+             patch.object(setup_local.subprocess, 'run') as run:
+            setup_local.clear_quarantine(Path('C:/buffy'))
+        run.assert_not_called()
+
 
 class KeyboardTests(unittest.TestCase):
     def test_enter_and_return(self):
