@@ -22,7 +22,7 @@ You'll need **macOS** and [Freebuff Desktop](https://freebuff.com/). Keep Freebu
 2. Unzip the download and move the whole folder to a place you will keep, such as **Applications** or your home folder. The folder name is `buffy-desktop-macos-arm64` or `buffy-desktop-macos-x86_64`.
 3. Double-click **Install.command** in that folder. It sets up the connector with the Python runtime that is already inside the folder, copies the **Command** line to your clipboard, and shows it on screen.
 
-   If macOS says the file cannot be opened because it is from an unidentified developer, right-click (or Control-click) **Install.command**, choose **Open**, then choose **Open** again. You only need to do this once.
+   If macOS says the file cannot be opened because it is from an unidentified developer, right-click (or Control-click) **Install.command**, choose **Open**, then choose **Open** again. You only need to do this once. The script then removes the download quarantine from the whole folder, so macOS does not ask again for the bundled Python or its libraries.
 
 4. Give **Freebuff Desktop** permission to control your Mac. Open **System Settings → Privacy & Security → Accessibility** and turn on Freebuff Desktop. Then open **System Settings → Privacy & Security → Screen Recording** and turn it on there too. Quit and reopen Freebuff Desktop after you change permissions.
 5. In Freebuff Desktop, open **Integrations → Custom MCP → This computer** and fill in the form.
@@ -38,7 +38,7 @@ You'll need **macOS** and [Freebuff Desktop](https://freebuff.com/). Keep Freebu
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.0** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.1** and the name of the foreground window. This checks the connection without clicking or typing.
 
 ### From source (Python 3.13)
 
@@ -80,7 +80,12 @@ You'll need **Windows on an x64 PC**, [Python 3.13 for Windows](https://www.pyth
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.0** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.1** and the name of the foreground window. This checks the connection without clicking or typing.
+
+## macOS release 2.1.1
+
+- **Install without repeated security prompts.** `Install.command` now removes the macOS download quarantine for the whole folder before it starts the bundled Python. macOS asks for approval once when you first open `Install.command`, then no more security prompts appear for `python3` or the bundled libraries.
+- **Signing still needed for zero prompts.** The ZIP is not signed or notarized. The one-time **Open** step stays until the release is signed with an Apple Developer ID.
 
 ## macOS release 2.1.0
 
@@ -264,7 +269,8 @@ The connector blocks a third consecutive identical smart action within 12 second
 | PowerShell says `py` isn't recognized | Check that Python 3.13 is installed. If `python --version` reports 3.13, run `python setup_local.py`. |
 | Terminal says `python3.13` isn't recognized on macOS | You are using the source install. Install Python 3.13 from python.org or Homebrew, or use the ready-to-run download instead. Check with `python3.13 --version`. |
 | Setup says your `.venv` is incomplete or uses a different Python version | Rename the existing `.venv` folder, then rerun setup with Python 3.13. |
-| macOS won't open `Install.command` | Right-click or Control-click `Install.command`, choose **Open**, then choose **Open** again. |
+| macOS won't open `Install.command` | Right-click or Control-click `Install.command`, choose **Open**, then choose **Open** again. The script clears the download quarantine itself. |
+| macOS keeps asking to approve `python3` or bundled libraries | Rerun `Install.command` from the unzipped folder. It clears the quarantine with `xattr -dr com.apple.quarantine`. If you moved files out of the folder, unzip the release again and keep the whole folder together. |
 | Setup says the bundled Python runtime is missing or incomplete | Download the release again, unzip the whole folder, and do not move files out of `runtime/`. |
 | The bundled download won't start on this Mac | Check your chip in **About This Mac** and download the build for it: Apple Silicon or Intel. |
 | Buffy sees only the original seven tools or misses `desktop_status` | Check that you added a **This computer** connector. Disable the old entry, rerun setup, and use the newly printed command. |
@@ -318,7 +324,7 @@ Use `--arch x86_64` with an Intel Python runtime to build the Intel download. Ou
 
 Without `--python`, `build_release.py` downloads the latest Python 3.13 runtime for the chosen chip, cross-installs the macOS wheels with pip, and builds the ZIP. This works on Linux and macOS. On Windows use WSL. Cross-builds need Python 3.13 with pip and the `zip` command.
 
-The [release workflow](.github/workflows/release.yml) builds both chip types on `ubuntu-latest` when you push a tag such as `v2.1.0` and attaches both ZIPs to the release. GitHub's hosted macOS runners were short of capacity in December 2026, so the builds do not wait for them. A separate optional job runs the macOS tests with the bundled runtime on `macos-15`; use **Re-run failed jobs** if it is skipped or cancelled because no runner was free. The ZIPs are not signed or notarized, so macOS asks users to right-click → **Open** the first time. Intel ZIPs cross-built on Linux contain the x86_64 runtime and wheels, but they have not been run on an Intel Mac.
+The [release workflow](.github/workflows/release.yml) builds both chip types on `ubuntu-latest` when you push a tag such as `v2.1.0` and attaches both ZIPs to the release. GitHub's hosted macOS runners were short of capacity in December 2026, so the builds do not wait for them. A separate optional job runs the macOS tests with the bundled runtime on `macos-15`; use **Re-run failed jobs** if it is skipped or cancelled because no runner was free. The ZIPs are not signed or notarized, so macOS asks users to right-click → **Open** `Install.command` the first time. `Install.command` then clears the download quarantine for the folder, which stops later prompts for the bundled Python and its libraries. Intel ZIPs cross-built on Linux contain the x86_64 runtime and wheels, but they have not been run on an Intel Mac.
 
 ### CLI flags
 
