@@ -23,6 +23,7 @@ from serve_http import RequireBearer
 import setup_local
 from setup_local import connector_config
 import screen_text_mac as screen_text
+import macos_control as control
 import macos_desktop as desktop
 
 CMD = Quartz.kCGEventFlagMaskCommand
@@ -200,32 +201,113 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(desktop, 'accessibility_enabled', return_value=True))
         self.enterContext(patch.object(desktop, '_desktop_lock', asyncio.Lock()))
 
-    async def test_firefox_submits_in_existing_tab_and_new_tab(self):
+    async def test_browser_navigates_in_existing_tab_and_new_tab(self):
+        self.enterContext(patch.object(control, 'DESKTOP', vars(desktop)))
+        for tool_name in ('safari_navigate', 'chrome_navigate', 'edge_navigate', 'firefox_navigate'):
+            with (patch.object(desktop, 'foreground_window', return_value=41),
+                  patch.object(control, 'browser_is_frontmost', return_value=True),
+                  patch.object(control, 'browser_address_is_focused', return_value=True),
+                  patch.object(desktop, '_require_input'),
+                  patch.object(desktop, 'type_unicode') as typed,
+                  patch.object(desktop, 'press_key', new_callable=AsyncMock) as press):
+                for new_tab in (False, True):
+                    press.reset_mock()
+                    typed.reset_mock()
+                    result = await getattr(control, tool_name)('gmail.com', new_tab=new_tab)
+                    self.assertIn('gmail.com', result)
+                    expected = [('t', ['cmd'])] if new_tab else []
+                    self.assertEqual([call.args for call in press.call_args_list], expected + [('l', ['cmd']), ('enter',)])
+                    typed.assert_called_once_with('https://gmail.com')
+
+    async def test_browser_navigate_uses_frontmost_browser(self):
+        self.enterContext(patch.object(control, 'DESKTOP', vars(desktop)))
         with (patch.object(desktop, 'foreground_window', return_value=41),
-              patch.object(desktop, 'firefox_is_frontmost', return_value=True),
-              patch.object(desktop, 'firefox_address_is_focused', return_value=True),
+              patch.object(control, 'frontmost_browser', return_value='safari'),
+              patch.object(control, 'browser_address_is_focused', return_value=True),
               patch.object(desktop, '_require_input'),
               patch.object(desktop, 'type_unicode') as typed,
               patch.object(desktop, 'press_key', new_callable=AsyncMock) as press):
-            for new_tab in (False, True):
-                press.reset_mock()
-                typed.reset_mock()
-                result = await desktop.firefox_navigate('gmail.com', new_tab=new_tab)
-                self.assertIn('gmail.com', result)
-                expected = [('t', ['cmd'])] if new_tab else []
-                self.assertEqual([call.args for call in press.call_args_list], expected + [('l', ['cmd']), ('enter',)])
-                typed.assert_called_once_with('https://gmail.com')
+            result = await control.browser_navigate('https://school.example/lesson')
+            self.assertIn('Safari', result)
+            typed.assert_called_once_with('https://school.example/lesson')
+            self.assertEqual([call.args for call in press.call_args_list], [('l', ['cmd']), ('enter',)])
 
-    async def test_firefox_never_presses_enter_after_focus_is_lost(self):
+    async def test_browser_tools_require_their_browser_in_front(self):
+        self.enterContext(patch.object(control, 'DESKTOP', vars(desktop)))
         with (patch.object(desktop, 'foreground_window', return_value=41),
-              patch.object(desktop, 'firefox_is_frontmost', return_value=True),
-              patch.object(desktop, 'firefox_address_is_focused', side_effect=[True, False]),
+              patch.object(control, 'browser_is_frontmost', return_value=False)):
+            with self.assertRaisesRegex(RuntimeError, 'Bring the Chrome'):
+                await control.chrome_navigate('gmail.com')
+        with (patch.object(desktop, 'foreground_window', return_value=41),
+              patch.object(control, 'frontmost_browser', return_value=None)):
+            with self.assertRaisesRegex(RuntimeError, 'Bring a Safari'):
+                await control.browser_navigate('gmail.com')
+
+    async def test_browser_never_presses_enter_after_focus_is_lost(self):
+        self.enterContext(patch.object(control, 'DESKTOP', vars(desktop)))
+        with (patch.object(desktop, 'foreground_window', return_value=41),
+              patch.object(control, 'browser_is_frontmost', return_value=True),
+              patch.object(control, 'browser_address_is_focused', side_effect=[True, False]),
               patch.object(desktop, '_require_input'),
               patch.object(desktop, 'type_unicode'),
               patch.object(desktop, 'press_key', new_callable=AsyncMock) as press):
             with self.assertRaisesRegex(RuntimeError, 'address bar lost focus'):
-                await desktop.firefox_navigate('gmail.com')
+                await control.safari_navigate('gmail.com')
             press.assert_awaited_once_with('l', ['cmd'])
+
+    async def test_tab_and_history_tools_use_browser_shortcuts(self):
+        self.enterContext(patch.object(control, 'DESKTOP', vars(desktop)))
+        with (patch.object(desktop, 'foreground_window', return_value=41),
+              patch.object(control, 'frontmost_browser', return_value='safari'),
+              patch.object(desktop, 'press_key', new_callable=AsyncMock) as press):
+            await control.new_tab()
+            await control.switch_tab('next')
+            await control.switch_tab('previous')
+            await control.switch_tab(index=3)
+            await control.close_tab()
+            await control.browser_back()
+            await control.browser_forward()
+            await control.browser_reload()
+            self.assertEqual([call.args for call in press.call_args_list], [
+                ('t', ['cmd']), ('tab', ['ctrl']), ('tab', ['ctrl', 'shift']), ('3', ['cmd']),
+                ('w', ['cmd']), ('[', ['cmd']), (']', ['cmd']), ('r', ['cmd'])])
+
+    async def test_type_text_replace_clears_field_first(self):
+        events = []
+        with (patch.object(desktop, 'foreground_window', return_value=41),
+              patch.object(desktop, 'window_title', return_value='Lesson'),
+              patch.object(desktop, '_require_input'),
+              patch.object(desktop, 'send_keys', side_effect=events.extend),
+              patch.object(desktop, 'type_unicode') as typed):
+            await desktop.type_text('Answer', expected_window='Lesson', replace=True)
+            typed.assert_called_once_with('Answer')
+        self.assertEqual(len(events), 4)
+        self.assertEqual((events[1].code, events[1].flags), (desktop.KEYS['a'], desktop.CMD_FLAG))
+
+    async def test_wait_tools_report_when_text_or_title_appears(self):
+        self.enterContext(patch.object(control, 'DESKTOP', vars(desktop)))
+        control_item = desktop.Control('AXStaticText', 'Lesson Question 1', (10, 10, 100, 30))
+        with (patch.object(desktop, 'foreground_window', return_value=41),
+              patch.object(desktop, 'window_title', side_effect=['Loading', 'Lesson 4 - School'])):
+            result = await control.wait_for_title_contains('lesson 4', timeout_ms=500)
+            self.assertIn('Title matched', result)
+        with (patch.object(desktop, 'foreground_window', return_value=41),
+              patch.object(desktop, 'window_title', return_value='Lesson'),
+              patch.object(desktop, 'active_controls', return_value=(41, 'Lesson', [control_item]))):
+            result = await control.wait_for_text('Question 1', timeout_ms=500)
+            self.assertIn('Found', result)
+
+    async def test_close_window_presses_the_close_button(self):
+        self.enterContext(patch.object(control, 'DESKTOP', vars(desktop)))
+        with (patch.object(desktop, 'foreground_window', return_value=41),
+              patch.object(desktop, 'window_title', return_value='Lesson'),
+              patch.object(desktop, 'window_pid', return_value=99),
+              patch.object(desktop, 'AXUIElementCreateApplication', return_value='app'),
+              patch.object(desktop, '_ax', side_effect=['window', 'close']),
+              patch.object(desktop, 'AXUIElementPerformAction') as action):
+            result = await control.close_window()
+            self.assertIn('close request', result)
+            action.assert_called_once_with('close', 'AXPress')
 
     async def test_spotlight_does_not_type_if_focus_changes(self):
         with (patch.object(desktop, 'foreground_launcher', side_effect=[None, 'search', None]),
@@ -357,7 +439,10 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 await session.initialize()
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
                 self.assertTrue({'desktop_status', 'observe_window', 'desktop_step', 'press_key',
-                                 'window_status', 'read_screen', 'click_visible_text', 'firefox_navigate'} <= tools.keys())
+                                 'window_status', 'read_screen', 'click_visible_text', 'browser_navigate',
+                                 'safari_navigate', 'chrome_navigate', 'edge_navigate', 'firefox_navigate',
+                                 'new_tab', 'switch_tab', 'close_tab', 'close_window', 'wait_for_text',
+                                 'wait_for_title_contains'} <= tools.keys())
                 self.assertIn('key_sequence', json.dumps(tools['desktop_step'].inputSchema))
                 self.assertIn('wait_ms', tools['desktop_step'].inputSchema['properties'])
                 status = await session.call_tool('desktop_status', {})

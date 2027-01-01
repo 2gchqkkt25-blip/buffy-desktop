@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 import Quartz
 
 from activity_glow_mac import PAUSE_SHORTCUT, highlight, hotkey_registered, paused, start_indicator
+import macos_control
 import screen_text_mac as screen_text
 
 
@@ -52,8 +53,15 @@ server = FastMCP(
                   'Cmd+T for a new tab, Cmd+N for a new window, Cmd+Space for Spotlight. '
                   'To launch an app call open_app, which opens Spotlight search and '
                   'types the name. Observe the results, then glide to and click the matching app or press Return. '
-                  'In Firefox, prefer firefox_navigate for address entry. It works without an image and submits the address. '
-                  'Use list_windows and switch_window for open apps. Use aim_at_control for named controls. For '
+                  'Use browser_navigate (or safari_navigate, chrome_navigate, edge_navigate, firefox_navigate) for '
+                  'address entry. It works without an image and submits the address. Use new_tab, switch_tab, '
+                  'close_tab, browser_back, browser_forward, and browser_reload for browser pages. If you open tabs '
+                  'or windows for a task, close them with close_tab or close_window when the task ends unless the '
+                  'user wants them kept open. Use wait_for_title_contains, wait_for_text, and sleep after '
+                  'navigation or when an app is still loading. Pass replace=true to type_text to clear an existing '
+                  'field before typing. '
+                  'Use list_windows and switch_window for open apps. Use close_window to close an open window. '
+                  'Use aim_at_control for named controls. For '
                   'visual-only targets, use a fresh full screenshot and mouse tools. After a '
                   'click, shortcut, or dialog change, observe again before choosing the next step. '
                   'Use observation control IDs to choose among duplicate labels. Verify focus before typing '
@@ -442,8 +450,8 @@ async def list_apps(query: str) -> str:
 @server.tool()
 @requires_control
 @changes_desktop
-async def open_app(name: str) -> str:
-    """Physically press Cmd+Space and type an app name in Spotlight search. Inspect the results and open the match."""
+async def open_app(name: str, press_return: bool = False) -> str:
+    """Physically press Cmd+Space and type an app name in Spotlight search. Set press_return=true to open the top result."""
     query = name.strip()
     if not 1 <= len(query) <= 100 or not query.isprintable():
         raise ValueError('Provide an app display name of up to 100 printable characters.')
@@ -456,7 +464,22 @@ async def open_app(name: str) -> str:
         raise RuntimeError('Spotlight lost focus before typing the app name.')
     _require_input()
     type_unicode(query)
-    return f'Typed {query!r} in Spotlight search. Observe the results and open the app (press Return or click it).'
+    if not press_return:
+        return f'Typed {query!r} in Spotlight search. Observe the results and open the app (press Return or click it), or call open_app with press_return=true.'
+    deadline = time.monotonic() + 0.8
+    while foreground_launcher() == 'search' and time.monotonic() < deadline:
+        check_control()
+        time.sleep(0.05)
+    if foreground_launcher() != 'search':
+        return f'Typed {query!r} in Spotlight. Check the active window to confirm the app opened.'
+    send_keys(shortcut_events('enter', None, None))
+    deadline = time.monotonic() + 1.5
+    while foreground_launcher() == 'search' and time.monotonic() < deadline:
+        check_control()
+        time.sleep(0.05)
+    if foreground_launcher() == 'search':
+        return f'Pressed Return for {query!r} in Spotlight. Observe the screen to see whether the app opened.'
+    return f'Opened the top Spotlight result for {query!r}. Observe the window to confirm.'
 
 
 def wait_for_launcher(expected: set[str], failure: str) -> None:
@@ -586,7 +609,8 @@ def unicode_chunks(text: str, limit: int = 20) -> list[tuple[str, int]]:
 
 
 def type_unicode(text: str) -> None:
-    for chunk, units in unicode_chunks(text):
+    chunks = unicode_chunks(text)
+    for index, (chunk, units) in enumerate(chunks):
         for down in (True, False):
             event = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
             if event is None:
@@ -594,6 +618,9 @@ def type_unicode(text: str) -> None:
             Quartz.CGEventSetFlags(event, 0)
             Quartz.CGEventKeyboardSetUnicodeString(event, units, chunk)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+        if index + 1 < len(chunks):
+            # A short gap lets web forms process each chunk instead of dropping characters.
+            time.sleep(0.004)
 
 
 def post_mouse(event: MouseEvent) -> None:
@@ -730,7 +757,8 @@ async def desktop_status() -> str:
         permissions.append('Screen Recording permission is missing')
     extra = f' {" ".join(permissions)}.' if permissions else ''
     return (f'Buffy Desktop {RELEASE} | macOS | {status}. {shortcut}{extra}\n'
-            'Key tools: observe_window, desktop_step, window_status, read_screen, click_visible_text, firefox_navigate.')
+            'Key tools: observe_window, desktop_step, window_status, read_screen, click_visible_text, '
+            'browser_navigate, close_tab, wait_for_title_contains.')
 
 
 # ---------------------------------------------------------------- tools: OCR
@@ -806,6 +834,7 @@ async def click_visible_text(text: str) -> str:
                         raise RuntimeError('The visible phrase changed after the pointer moved. Observe again before clicking.')
             send([mouse_event(Quartz.kCGEventLeftMouseDown, target, clicks=1),
                   mouse_event(Quartz.kCGEventLeftMouseUp, target, clicks=1)])
+            time.sleep(0.03)
         finally:
             _active_step.reset(step)
     return f'Clicked {text!r}. Check window_status or read_screen to verify the result.'
@@ -1052,6 +1081,7 @@ async def aim_at_control(name: str | None = None, action: Literal['click', 'hove
     if action == 'click':
         send([mouse_event(Quartz.kCGEventLeftMouseDown, midpoint, clicks=1),
               mouse_event(Quartz.kCGEventLeftMouseUp, midpoint, clicks=1)])
+        time.sleep(0.03)
         return f'Clicked {target.name} in {title}.'
     return f'Hovered over {target.name} in {title}.'
 
@@ -1179,6 +1209,11 @@ async def screenshot() -> list[TextContent | ImageContent]:
 async def click(x: int, y: int, button: Literal['left', 'right'] = 'left', double: bool = False) -> str:
     """Click at a pixel from the latest screenshot. Use a fresh screenshot after the UI changes."""
     point = screen_point(x, y)
+    target = window_at_point(point)
+    if target and foreground_window() != target:
+        # The first click on a background window only activates it, so raise it first.
+        _raise_window(target, window_title(target) or '')
+        time.sleep(0.08)
     glide_cursor(point)
     if button == 'left':
         down, up = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp
@@ -1190,6 +1225,7 @@ async def click(x: int, y: int, button: Literal['left', 'right'] = 'left', doubl
     else:
         events = [mouse_event(down, point, button, 1), mouse_event(up, point, button, 1)]
     send(events)
+    time.sleep(0.04)
     return f'Clicked ({x}, {y}).'
 
 
@@ -1250,13 +1286,19 @@ def validate_text(text: str) -> None:
 @server.tool()
 @requires_control
 @changes_desktop
-async def type_text(text: str, expected_window: str | None = None) -> str:
-    """Type into the focused control. Pass the title from observe_window to check you are in the intended app."""
+async def type_text(text: str, expected_window: str | None = None, replace: bool = False) -> str:
+    """Type into the focused control. Pass the title from observe_window to check the app, or replace=true to clear the field first."""
     validate_text(text)
     window = foreground_window()
     if not window or (expected_window is not None and window_title(window) != expected_window):
         raise RuntimeError('The expected window is not active. Observe the desktop before typing.')
     highlight(window)
+    if replace:
+        _require_input()
+        send_keys(shortcut_events('a', ['cmd'], None))
+        time.sleep(0.03)
+        if foreground_window() != window:
+            raise RuntimeError('The active window changed before typing. Observe before continuing.')
     chunk_size = 32
     for index in range(0, len(text), chunk_size):
         if foreground_window() != window:
@@ -1279,66 +1321,7 @@ async def press_key(key: str | None = None, modifiers: list[str] | None = None, 
     return f'Pressed {key or "+".join(keys)}.'
 
 
-# ---------------------------------------------------------------- firefox
-
-def firefox_is_frontmost() -> bool:
-    app = frontmost_application()
-    if app is None:
-        return False
-    bundle = str(app.bundleIdentifier() or '').casefold()
-    name = str(app.localizedName() or '').casefold()
-    return 'firefox' in bundle or name.startswith('firefox')
-
-
-def firefox_address_is_focused(handle: int) -> bool:
-    if foreground_window() != handle:
-        return False
-    app = AXUIElementCreateApplication(frontmost_pid())
-    element = _ax(app, 'AXFocusedUIElement')
-    if element is None:
-        return False
-    role = str(_ax(element, 'AXRole') or '')
-    if role not in {'AXTextField', 'AXComboBox'}:
-        return False
-    describe = ' '.join(str(_ax(element, attribute) or '') for attribute in
-                        ('AXIdentifier', 'AXDescription', 'AXTitle', 'AXPlaceholderValue')).casefold()
-    return any(word in describe for word in ('urlbar', 'address', 'search with', 'enter address'))
-
-
-@server.tool()
-@requires_control
-@changes_desktop
-async def firefox_navigate(url: str, new_tab: bool = False) -> str:
-    """Open a web address in the focused Firefox window with Cmd+L, typing, and Return. No image needed."""
-    address = url.strip()
-    if not address or any(char.isspace() or ord(char) < 32 for char in address):
-        raise ValueError('Provide one web address, such as gmail.com or https://mail.google.com/.')
-    if '://' not in address:
-        address = 'https://' + address
-    parsed = urlsplit(address)
-    if parsed.scheme not in {'http', 'https'} or not parsed.hostname or parsed.username is not None:
-        raise ValueError('Provide an HTTP or HTTPS web address without credentials.')
-    window = foreground_window()
-    if not window or not firefox_is_frontmost():
-        raise RuntimeError('Bring the Firefox browser window to the foreground before using firefox_navigate.')
-    if new_tab:
-        await press_key('t', ['cmd'])
-    if foreground_window() != window:
-        raise RuntimeError('Firefox lost focus before navigation. Bring it forward and try again.')
-    await press_key('l', ['cmd'])
-    deadline = time.monotonic() + 1.5
-    while not firefox_address_is_focused(window):
-        check_control()
-        if foreground_window() != window or time.monotonic() >= deadline:
-            raise RuntimeError('Firefox’s address bar could not be verified as focused. Click it or press Cmd+L and try again.')
-        time.sleep(0.02)
-    _require_input()
-    type_unicode(address)
-    if not firefox_address_is_focused(window):
-        raise RuntimeError('Firefox’s address bar lost focus before the address could be submitted.')
-    await press_key('enter')
-    return f'Submitted {parsed.hostname} in Firefox. Use window_status to check the resulting page title.'
-
+# Browser, tab, window, and wait tools live in macos_control.py.
 
 # ---------------------------------------------------------------- desktop_step
 
@@ -1372,6 +1355,7 @@ class DragAction(BaseModel):
 class TypeAction(BaseModel):
     kind: Literal['type']
     text: str
+    replace: bool = False
 
 
 class KeyAction(BaseModel):
@@ -1400,7 +1384,7 @@ async def run_key_sequence(action: KeySequenceAction, frame: WindowFrame) -> str
             if isinstance(item, KeyAction):
                 await press_key(item.key, item.modifiers)
             else:
-                await type_text(item.text)
+                await type_text(item.text, replace=item.replace)
         except (OSError, RuntimeError) as error:
             return f'Keyboard sequence stopped after {completed} of {len(action.actions)} actions. {error}'
         completed += 1
@@ -1448,7 +1432,7 @@ async def desktop_step(
         elif isinstance(action, DragAction):
             result = await drag(*desktop_point(frame, action.start), *desktop_point(frame, action.end))
         elif isinstance(action, TypeAction):
-            result = await type_text(action.text)
+            result = await type_text(action.text, replace=action.replace)
         elif isinstance(action, KeySequenceAction):
             result = await run_key_sequence(action, frame)
         else:
@@ -1462,6 +1446,8 @@ async def desktop_step(
     except (OSError, RuntimeError) as error:
         return [TextContent(type='text', text=f'{result} No fresh view is available: {error} Observe again before acting.')]
 
+
+macos_control.register(server, globals())
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Buffy Desktop macOS MCP connector')

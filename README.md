@@ -38,7 +38,7 @@ You'll need **macOS** and [Freebuff Desktop](https://freebuff.com/). Keep Freebu
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.1** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.2** and the name of the foreground window. This checks the connection without clicking or typing.
 
 ### From source (Python 3.13)
 
@@ -80,7 +80,14 @@ You'll need **Windows on an x64 PC**, [Python 3.13 for Windows](https://www.pyth
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.1** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.2** and the name of the foreground window. This checks the connection without clicking or typing.
+
+## macOS release 2.1.2
+
+- **Safari, Chrome, and Edge navigation.** `browser_navigate`, `safari_navigate`, `chrome_navigate`, and `edge_navigate` work like `firefox_navigate`: Cmd+L, confirm the address bar has focus, type the address, and press Return. `browser_navigate` uses the frontmost browser.
+- **Tabs, history, and cleanup.** `new_tab`, `switch_tab`, `close_tab`, `browser_back`, `browser_forward`, `browser_reload`, and `close_window` let Buffy open pages and close the tabs or windows it opened when the job is done.
+- **Wait for slow pages.** `wait_for_title_contains`, `wait_for_text`, and `sleep` check the active window until a page or app is ready.
+- **Reliable typing and clicks.** `type_text(replace=true)` clears an existing field before typing, typing adds small gaps so web forms keep every character, and `click` raises a background window before clicking so the first click lands. `open_app(press_return=true)` opens the top Spotlight result.
 
 ## macOS release 2.1.1
 
@@ -91,8 +98,9 @@ You'll need **Windows on an x64 PC**, [Python 3.13 for Windows](https://www.pyth
 
 Version 2.1.0 is the first public macOS release of this fork. It sits on top of upstream 2.0.2, so Windows users keep every 2.0.2 feature, and Mac users get these tools:
 
-- **Windows and vision:** `desktop_status`, `list_windows`, `switch_window`, `list_apps`, `open_app` (through Spotlight), `window_status`, `read_screen` (Apple Vision), `click_visible_text`, `screenshot`.
-- **Observation and control:** `observe_window`, `desktop_step`, `list_controls`, `aim_at_control`, `click`, `scroll`, `move`, `drag`, `type_text`, `press_key`, `firefox_navigate`.
+- **Windows and vision:** `desktop_status`, `list_windows`, `switch_window`, `list_apps`, `open_app` (through Spotlight), `close_window`, `window_status`, `read_screen` (Apple Vision), `click_visible_text`, `screenshot`.
+- **Observation and control:** `observe_window`, `desktop_step`, `list_controls`, `aim_at_control`, `click`, `scroll`, `move`, `drag`, `type_text`, `press_key`, `browser_navigate`, `safari_navigate`, `chrome_navigate`, `edge_navigate`, `firefox_navigate`, `new_tab`, `switch_tab`, `close_tab`, `browser_back`, `browser_forward`, `browser_reload`.
+- **Waiting:** `sleep`, `wait_for_title_contains`, `wait_for_text`.
 - **macOS input and keys:** Cmd shortcuts (`Cmd+L`, `Cmd+T`, and so on, also written `command`, `super` or `meta`), Option as `alt`, and Spotlight in place of Windows Start.
 - **Permissions:** Accessibility and Screen Recording are checked before use, with guidance in the error text when a permission is missing.
 - **Indicator:** the teal border runs in a small helper process (`activity_glow_mac.py`). **Ctrl+Alt+F11** (Fn+Ctrl+Option+F11 on laptops with media keys) pauses or resumes local control. The border is teal for input and grey when paused.
@@ -191,6 +199,10 @@ On macOS:
 
 > Use `buffy-desktop` and `firefox_navigate` to open `https://example.com/` in a new Firefox tab. Then use `window_status` to check the page title.
 
+**Try a Safari lesson.** Bring Safari to the front, then send this message.
+
+> Use `buffy-desktop`. Open my lesson page in Safari, wait for the title to load, do each question on the page, verify each answer, then close the tabs you opened when you are done.
+
 **Press Ctrl+Alt+F11 to pause or resume.** On a Mac laptop, press **Fn+Ctrl+Option+F11** when the top row keys control media, or turn on "Use F1, F2, etc. keys as standard function keys" in System Settings → Keyboard. If you move the mouse away during a glide, Buffy stops that move and has to look again.
 
 ## How Buffy works on Windows
@@ -237,8 +249,11 @@ The macOS connector (`macos_desktop.py`) uses Apple's Quartz and Accessibility A
 | Check state without an image | `window_status` returns the title and text. `read_screen` runs Apple Vision OCR over the screen or window. `desktop_status` reports version, pauses and permissions. |
 | Target a control by name | `list_controls` lists accessibility controls; `aim_at_control` confirms a control is still in the same place; `click_visible_text` clicks a phrase that appears once in the window. |
 | Click, type and scroll | `click`, `move`, `drag`, `scroll`, `type_text`, `press_key` and `desktop_step` use Quartz events. Shortcuts use Cmd on macOS; Option is `alt`. |
-| Open or switch apps | `open_app` uses Spotlight (Cmd+Space) and leaves the results for you to see. `list_apps` searches installed apps. `switch_window` brings a window to the front. |
-| Browse in Firefox | `firefox_navigate` focuses the address bar with Cmd+L, confirms focus, types the address and presses Return. |
+| Open or switch apps | `open_app` uses Spotlight (Cmd+Space) and leaves the results for you to see, or pass `press_return=true` to open the top result. `list_apps` searches installed apps. `switch_window` brings a window to the front. `close_window` closes one window by title or the active window. |
+| Browse in Safari, Chrome, Edge, or Firefox | `browser_navigate` (or `safari_navigate`, `chrome_navigate`, `edge_navigate`, `firefox_navigate`) focuses the address bar with Cmd+L, confirms focus, types the address and presses Return. `browser_navigate` uses the frontmost browser. |
+| Manage browser tabs and history | `new_tab`, `switch_tab`, `close_tab`, `browser_back`, `browser_forward`, and `browser_reload` work in the frontmost browser. Use `close_tab` to clean up pages you opened. |
+| Wait for a slow page or app | `wait_for_title_contains` polls the active window title, `wait_for_text` polls accessibility text and OCR, and `sleep` pauses up to 30 seconds. |
+| Clear a field before typing | `type_text(replace=true)` selects all with Cmd+A before typing. `desktop_step` type actions also accept `replace=true`. |
 
 Windows-only features in 2.0.2 (dashboard, tray controls, window masks, macros, files, clipboard, Office, voice, drawing, plugins and multi-instance data folders) are not part of the macOS connector yet. The macOS pause shortcut is **Ctrl+Alt+F11** (also listed as Option+Ctrl+F11 on some keyboards); there is no tray, so use Freebuff to disable the connector when you want to revoke access.
 
