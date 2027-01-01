@@ -112,9 +112,13 @@ _desktop_preview: tuple[int, int, tuple[int, int, int, int]] | None = None
 MAX_IMAGE_BYTES = 18 * 1024
 
 ACCESSIBILITY_HELP = ('Buffy Desktop needs Accessibility permission. Open System Settings, go to '
-                      'Privacy & Security, then Accessibility, enable Freebuff Desktop, and try again.')
+                      'Privacy & Security. Open Accessibility, which is called Device Control and '
+                      'Data Access on macOS 27.0 to 27.2 and System & App Protection Override on '
+                      'macOS 27.3 and later. Add Freebuff Desktop with + and choose Override System '
+                      'Protections if asked, then try again.')
 SCREEN_HELP = ('Buffy Desktop needs Screen Recording permission. Open System Settings, go to '
-               'Privacy & Security, then Screen Recording, enable Freebuff Desktop, and try again.')
+               'Privacy & Security, then Screen Recording (called Screen & System Audio Recording '
+               'on macOS 27). Enable Freebuff Desktop, and try again.')
 
 
 def check_control() -> None:

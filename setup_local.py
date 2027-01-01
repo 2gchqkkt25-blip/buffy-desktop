@@ -11,7 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 CONNECTOR_SCRIPT = 'macos_desktop.py' if sys.platform == 'darwin' else 'windows_desktop.py'
 LAUNCHER_SCRIPT = 'launch_macos.sh'
-KNOWN_RELEASES = ('1.0', '1.1', '1.2', '1.3', '2.0', '2.0.1', '2.0.2', '2.1.0', '2.1.1', '2.1.2', '2.1.3', '2.1.4')
+KNOWN_RELEASES = ('1.0', '1.1', '1.2', '1.3', '2.0', '2.0.1', '2.0.2', '2.1.0', '2.1.1', '2.1.2', '2.1.3', '2.1.4', '2.1.5')
 
 
 def _stable_path(path: Path) -> str:
@@ -175,7 +175,11 @@ def main() -> None:
 
     if sys.platform == 'darwin':
         print('\nOn macOS, give Freebuff Desktop Accessibility and Screen Recording permission:')
-        print('System Settings -> Privacy & Security -> Accessibility, and -> Screen Recording.')
+        print('System Settings -> Privacy & Security -> Accessibility.')
+        print('On macOS 27 this list is called Device Control and Data Access (27.0 to 27.2)')
+        print('or System & App Protection Override (27.3 and later). On 27.3, click +,')
+        print('choose Freebuff Desktop, then choose Override System Protections.')
+        print('For Screen Recording, use the page called Screen & System Audio Recording on macOS 27.')
         print('Then restart Freebuff Desktop so the connector can see windows and send input.')
         if bundled_python(ROOT) is not None:
             print('\nThis copy includes its own Python runtime. Keep this folder where it is.')

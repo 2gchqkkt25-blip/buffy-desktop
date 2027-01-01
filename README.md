@@ -24,7 +24,12 @@ You'll need **macOS** and [Freebuff Desktop](https://freebuff.com/). Keep Freebu
 
    If macOS says the file cannot be opened because it is from an unidentified developer, right-click (or Control-click) **Install.command**, choose **Open**, then choose **Open** again. You only need to do this once. The script then removes the download quarantine from the whole folder, so macOS does not ask again for the bundled Python or its libraries.
 
-4. The installer now checks **Accessibility** and **Screen Recording** for you. If a switch is missing, it opens the right page in System Settings, shows the exact app name **Freebuff Desktop**, and checks again. Turn on the switch for **Freebuff Desktop**. If the app is not in the list, click **+** and choose it from Applications. The installer shows **allowed** or **still missing** after each check. macOS does not let another app turn these switches on for you. If this Mac is controlled from another machine (for example, the Mac mini), do the switch change on that Mac mini. Quit and reopen Freebuff Desktop after you change permissions.
+4. The installer now checks **Accessibility** and **Screen Recording** for you. If a permission is missing, it opens the right page in System Settings, shows the exact app name **Freebuff Desktop**, and checks again. The list name depends on your macOS version:
+   - **macOS 26 and earlier:** **Privacy & Security → Accessibility**. If **Freebuff Desktop** is not in the list, click **+** and choose it from Applications, then turn on its switch.
+   - **macOS 27.0 to 27.2:** **Privacy & Security → Device Control and Data Access**. If **Freebuff Desktop** is not in the list, click **+** and choose it from Applications, then turn on its switch.
+   - **macOS 27.3 and later:** **Privacy & Security → System & App Protection Override**. The page called **Accessibility** now lists only screen readers and voice control apps, so **Freebuff Desktop** is not shown there. Click **+**, choose **Freebuff Desktop**, click **Override System Protections**, click **OK** on each warning, click **Allow System & App Protection Override**, and enter your Mac password.
+
+   For the second step, open **Screen Recording**, which is called **Screen & System Audio Recording** on macOS 27. Turn on the switch for **Freebuff Desktop**, or click **+** and add it from Applications. The installer shows **allowed** or **still missing** after each check. macOS does not let another app turn these permissions on for you. If this Mac is controlled from another machine (for example, the Mac mini), do the change on that Mac mini. Quit and reopen Freebuff Desktop after you change permissions.
 5. In Freebuff Desktop, open **Integrations → Custom MCP → This computer** and fill in the form.
 
    | Field | Value |
@@ -38,7 +43,7 @@ You'll need **macOS** and [Freebuff Desktop](https://freebuff.com/). Keep Freebu
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.4** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.5** and the name of the foreground window. This checks the connection without clicking or typing.
 
 ### From source (Python 3.13)
 
@@ -80,7 +85,12 @@ You'll need **Windows on an x64 PC**, [Python 3.13 for Windows](https://www.pyth
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.4** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.5** and the name of the foreground window. This checks the connection without clicking or typing.
+
+## macOS release 2.1.5
+
+- **Permission guide for macOS 27.** macOS 27 renamed the Accessibility list, so the installer now shows the right page and steps for your version. On **macOS 27.0 to 27.2** the list is **Device Control and Data Access**. On **macOS 27.3 and later** it is **System & App Protection Override**: the installer says to click **+**, choose **Freebuff Desktop**, click **Override System Protections**, and confirm. The page called **Accessibility** on macOS 27.3 is only for screen readers and voice control apps, so the installer no longer sends you there. The Screen Recording step uses the name **Screen & System Audio Recording** on macOS 27. The check also tries the app path, because macOS 27.3 can store the permission by path.
+- **Guided permission setup in the installer.** On first run, `Install.command` checks if **Accessibility** is on. If it is missing, the installer opens the right System Settings page, shows the exact app name **Freebuff Desktop** in a clear box, and tells you what to do if the app is not in the list. Then it does the same for **Screen Recording**. After each step it checks again and shows **allowed** or **still missing**.
 
 ## macOS release 2.1.4
 
@@ -301,8 +311,8 @@ The connector blocks a third consecutive identical smart action within 12 second
 | Setup says the bundled Python runtime is missing or incomplete | Download the release again, unzip the whole folder, and do not move files out of `runtime/`. |
 | The bundled download won't start on this Mac | Check your chip in **About This Mac** and download the build for it: Apple Silicon or Intel. |
 | Buffy sees only the original seven tools or misses `desktop_status` | Check that you added a **This computer** connector. Disable the old entry, rerun setup, and use the newly printed command. |
-| `desktop_status` says Accessibility permission is missing | Open System Settings → Privacy & Security → Accessibility, enable **Freebuff Desktop**, then quit and reopen Freebuff Desktop. |
-| `desktop_status` says Screen Recording permission is missing, or capture fails on macOS | Open System Settings → Privacy & Security → Screen Recording, enable **Freebuff Desktop**, then quit and reopen Freebuff Desktop. |
+| `desktop_status` says Accessibility permission is missing | Open System Settings → Privacy & Security. On macOS 26 and earlier, open **Accessibility** and enable **Freebuff Desktop**. On macOS 27.0 to 27.2, open **Device Control and Data Access** and enable it. On macOS 27.3 and later, open **System & App Protection Override**, click **+**, choose **Freebuff Desktop**, click **Override System Protections**, confirm, then quit and reopen Freebuff Desktop. |
+| `desktop_status` says Screen Recording permission is missing, or capture fails on macOS | Open System Settings → Privacy & Security → **Screen Recording** (called **Screen & System Audio Recording** on macOS 27), enable **Freebuff Desktop**, then quit and reopen Freebuff Desktop. |
 | Buffy can't see the screenshot | Ask it to use `window_status` or `read_screen`. Text tools work without image delivery. OCR needs a Windows OCR language for your profile; macOS uses Vision. |
 | Buffy says the view expired, the window changed, or another window covers a target | Bring the target app forward and ask Buffy to run `observe_window` again. |
 | The pause shortcut doesn't respond | Ask Buffy to call `desktop_status`. If the shortcut is unavailable, check for a duplicate connector or another app using the same shortcut. You can disable the connector in Freebuff to revoke access. |
