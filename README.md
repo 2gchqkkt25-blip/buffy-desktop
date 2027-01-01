@@ -24,7 +24,7 @@ You'll need **macOS** and [Freebuff Desktop](https://freebuff.com/). Keep Freebu
 
    If macOS says the file cannot be opened because it is from an unidentified developer, right-click (or Control-click) **Install.command**, choose **Open**, then choose **Open** again. You only need to do this once. The script then removes the download quarantine from the whole folder, so macOS does not ask again for the bundled Python or its libraries.
 
-4. Give **Freebuff Desktop** permission to control your Mac. Open **System Settings → Privacy & Security → Accessibility** and turn on Freebuff Desktop. Then open **System Settings → Privacy & Security → Screen Recording** and turn it on there too. Quit and reopen Freebuff Desktop after you change permissions.
+4. The installer now checks **Accessibility** and **Screen Recording** for you. If a switch is missing, it opens the right page in System Settings, shows the exact app name **Freebuff Desktop**, and checks again. Turn on the switch for **Freebuff Desktop**. If the app is not in the list, click **+** and choose it from Applications. The installer shows **allowed** or **still missing** after each check. macOS does not let another app turn these switches on for you. If this Mac is controlled from another machine (for example, the Mac mini), do the switch change on that Mac mini. Quit and reopen Freebuff Desktop after you change permissions.
 5. In Freebuff Desktop, open **Integrations → Custom MCP → This computer** and fill in the form.
 
    | Field | Value |
@@ -38,7 +38,7 @@ You'll need **macOS** and [Freebuff Desktop](https://freebuff.com/). Keep Freebu
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.3** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.4** and the name of the foreground window. This checks the connection without clicking or typing.
 
 ### From source (Python 3.13)
 
@@ -80,7 +80,12 @@ You'll need **Windows on an x64 PC**, [Python 3.13 for Windows](https://www.pyth
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.3** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.4** and the name of the foreground window. This checks the connection without clicking or typing.
+
+## macOS release 2.1.4
+
+- **Guided permission setup in the installer.** On first run, `Install.command` checks if **Accessibility** is on. If it is missing, the installer opens **System Settings → Privacy & Security → Accessibility**, shows the exact app name **Freebuff Desktop** in a clear box, and tells you what to do if the app is not in the list: click **+** and choose it from Applications. Then it does the same for **Screen Recording**. After each step it checks again and shows **allowed** or **still missing**.
+- **Remote machines.** The installer says that macOS does not let another app turn these switches on for you. If you run it on another machine (for example, the Mac mini), do the switch change on that Mac mini. The installer can only open the right page and guide you.
 
 ## macOS release 2.1.3
 

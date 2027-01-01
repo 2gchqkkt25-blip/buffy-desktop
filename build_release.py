@@ -34,7 +34,7 @@ APP_FILES = (
     'Install.command', 'VERSION', 'README.md', 'requirements.txt',
     'setup_local.py', 'serve_http.py',
     'macos_desktop.py', 'macos_control.py', 'activity_glow_mac.py', 'screen_text_mac.py',
-    'launch_macos.sh',
+    'launch_macos.sh', 'permissions_macos.py',
 )
 PRUNE_STDLIB = ('test', 'idlelib', 'tkinter', 'turtledemo', 'ensurepip', 'pydoc_data', 'lib2to3')
 PRUNE_LIB = ('tcl8', 'tcl8.6', 'tk8.6', 'itcl4.2.2', 'thread2.8.7', 'pkgconfig')

@@ -11,7 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 CONNECTOR_SCRIPT = 'macos_desktop.py' if sys.platform == 'darwin' else 'windows_desktop.py'
 LAUNCHER_SCRIPT = 'launch_macos.sh'
-KNOWN_RELEASES = ('1.0', '1.1', '1.2', '1.3', '2.0', '2.0.1', '2.0.2', '2.1.0', '2.1.1', '2.1.2', '2.1.3')
+KNOWN_RELEASES = ('1.0', '1.1', '1.2', '1.3', '2.0', '2.0.1', '2.0.2', '2.1.0', '2.1.1', '2.1.2', '2.1.3', '2.1.4')
 
 
 def _stable_path(path: Path) -> str:
