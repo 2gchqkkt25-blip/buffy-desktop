@@ -34,14 +34,16 @@ echo
 echo "Command$COPIED:"
 echo "$OUT"
 echo
+echo "Now set the two permissions. This installer checks each one and guides you."
+echo
+"$PY" permissions_macos.py || true
+echo
 echo "Next steps:"
-echo " 1. Open System Settings -> Privacy & Security -> Accessibility and turn on Freebuff Desktop."
-echo " 2. Open System Settings -> Privacy & Security -> Screen Recording and turn on Freebuff Desktop."
-echo " 3. Quit and reopen Freebuff Desktop."
-echo " 4. In Freebuff Desktop, open Integrations -> Custom MCP -> This computer."
+echo " 1. Quit and reopen Freebuff Desktop."
+echo " 2. In Freebuff Desktop, open Integrations -> Custom MCP -> This computer."
 echo "    Name: buffy-desktop"
 echo "    Command: paste the command above."
-echo " 5. Select Add, enable the tools, and send this message in your Buffy thread:"
+echo " 3. Select Add, enable the tools, and send this message in your Buffy thread:"
 echo "    Use buffy-desktop to tell me your connector version and my active window title."
 echo
 echo "Keep this folder where it is. Freebuff starts the connector from this folder."
