@@ -4,6 +4,11 @@
 cd "$(dirname "$0")" || exit 1
 PY="runtime/python/bin/python3"
 
+# macOS marks every file from a downloaded ZIP as quarantined. Clear it for
+# the whole folder before the bundled Python starts. Without this, macOS asks
+# for approval again for python3 and for each bundled library it loads.
+/usr/bin/xattr -dr com.apple.quarantine "$PWD" >/dev/null 2>&1 || true
+
 fail() {
   echo
   echo "$1"

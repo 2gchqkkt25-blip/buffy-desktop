@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 CONNECTOR_SCRIPT = 'macos_desktop.py' if sys.platform == 'darwin' else 'windows_desktop.py'
-KNOWN_RELEASES = ('1.0', '1.1', '1.2', '1.3', '2.0', '2.0.1', '2.0.2', '2.1.0')
+KNOWN_RELEASES = ('1.0', '1.1', '1.2', '1.3', '2.0', '2.0.1', '2.0.2', '2.1.0', '2.1.1')
 
 
 def _stable_path(path: Path) -> str:
@@ -18,6 +18,16 @@ def _stable_path(path: Path) -> str:
     if sys.platform == 'darwin':
         return Path(os.path.abspath(path)).as_posix()
     return path.resolve().as_posix()
+
+
+def clear_quarantine(folder: Path) -> None:
+    """Remove the macOS download quarantine so bundled files run without prompts."""
+    if sys.platform != 'darwin':
+        return
+    subprocess.run(
+        ['/usr/bin/xattr', '-dr', 'com.apple.quarantine', str(folder)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
 
 
 def bundled_python(folder: Path) -> Path | None:
@@ -107,6 +117,7 @@ def main() -> None:
     if sys.platform not in {'win32', 'darwin'} or sys.version_info[:2] != (3, 13):
         sys.exit(platform_help())
 
+    clear_quarantine(ROOT)
     command_only = '--command' in sys.argv[1:]
     python = bundled_python(ROOT)
     if python is not None:
