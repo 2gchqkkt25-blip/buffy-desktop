@@ -10,7 +10,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 CONNECTOR_SCRIPT = 'macos_desktop.py' if sys.platform == 'darwin' else 'windows_desktop.py'
-KNOWN_RELEASES = ('1.0', '1.1', '1.2', '1.3', '2.0', '2.0.1', '2.0.2', '2.1.0', '2.1.1', '2.1.2')
+LAUNCHER_SCRIPT = 'launch_macos.sh'
+KNOWN_RELEASES = ('1.0', '1.1', '1.2', '1.3', '2.0', '2.0.1', '2.0.2', '2.1.0', '2.1.1', '2.1.2', '2.1.3')
 
 
 def _stable_path(path: Path) -> str:
@@ -40,6 +41,15 @@ def bundled_python(folder: Path) -> Path | None:
 
 def connector_config(folder: Path, python_executable: Path) -> dict:
     version = (folder / 'VERSION').read_text(encoding='ascii').strip()
+    launcher = folder / LAUNCHER_SCRIPT
+    if sys.platform == 'darwin' and bundled_python(folder) is not None and launcher.is_file():
+        # Start through the system shell so the launcher can clear the download
+        # quarantine before the bundled Python starts. The Python binary itself
+        # would trigger the Gatekeeper "python3.13" prompt.
+        return {'mcpServers': {'buffy-desktop': {
+            'command': '/bin/bash',
+            'args': [_stable_path(launcher), '--release', version],
+        }}}
     return {'mcpServers': {'buffy-desktop': {
         'command': _stable_path(python_executable),
         'args': [(folder / CONNECTOR_SCRIPT).resolve().as_posix(), '--release', version],

@@ -57,6 +57,19 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(config['command'], python.as_posix())
             self.assertNotIn('.venv', config['command'])
             self.assertEqual(config['args'], [(checkout / 'macos_desktop.py').resolve().as_posix(), '--release', '1.3'])
+            launcher = checkout / setup_local.LAUNCHER_SCRIPT
+            launcher.write_text('#!/bin/bash\n', encoding='ascii')
+            config = connector_config(checkout, python)['mcpServers']['buffy-desktop']
+            self.assertEqual(config['command'], '/bin/bash')
+            self.assertEqual(config['args'], [launcher.as_posix(), '--release', '1.3'])
+
+    def test_launcher_clears_quarantine_before_bundled_python(self):
+        script = (Path(__file__).resolve().parent / setup_local.LAUNCHER_SCRIPT).read_text(encoding='utf-8')
+        clear = script.index('/usr/bin/xattr -dr com.apple.quarantine')
+        run = script.index('exec ')
+        self.assertLess(clear, run, 'Clear the quarantine before the bundled Python starts.')
+        self.assertIn('runtime/python/bin/python3', script)
+        self.assertIn('macos_desktop.py', script)
 
     def test_install_command_clears_quarantine_before_bundled_python(self):
         script = (Path(__file__).resolve().parent / 'Install.command').read_text(encoding='utf-8')

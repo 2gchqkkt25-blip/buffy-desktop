@@ -38,7 +38,7 @@ You'll need **macOS** and [Freebuff Desktop](https://freebuff.com/). Keep Freebu
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.2** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.3** and the name of the foreground window. This checks the connection without clicking or typing.
 
 ### From source (Python 3.13)
 
@@ -80,7 +80,13 @@ You'll need **Windows on an x64 PC**, [Python 3.13 for Windows](https://www.pyth
 
    > Use `buffy-desktop` to tell me your connector version and my active window title. Stay in this Buffy thread.
 
-   Buffy should report **Buffy Desktop 2.1.2** and the name of the foreground window. This checks the connection without clicking or typing.
+   Buffy should report **Buffy Desktop 2.1.3** and the name of the foreground window. This checks the connection without clicking or typing.
+
+## macOS release 2.1.3
+
+- **No more `python3.13` malware prompt when Freebuff starts the connector.** The bundled download now starts through `launch_macos.sh` with the system `/bin/bash`. The launcher clears the macOS download quarantine for the folder before the bundled Python starts, so Gatekeeper does not block `python3.13`. The connector command is `/bin/bash "<folder>/launch_macos.sh" --release 2.1.3`.
+- **If you already added the old command**, replace it with the new command printed by `Install.command` from the 2.1.3 download. You can also clear the flag yourself in Terminal: `xattr -dr com.apple.quarantine "<folder>"`.
+- **Still not signed or notarized.** The one-time right-click → **Open** for `Install.command` stays until the release is signed with an Apple Developer ID.
 
 ## macOS release 2.1.2
 
@@ -285,7 +291,8 @@ The connector blocks a third consecutive identical smart action within 12 second
 | Terminal says `python3.13` isn't recognized on macOS | You are using the source install. Install Python 3.13 from python.org or Homebrew, or use the ready-to-run download instead. Check with `python3.13 --version`. |
 | Setup says your `.venv` is incomplete or uses a different Python version | Rename the existing `.venv` folder, then rerun setup with Python 3.13. |
 | macOS won't open `Install.command` | Right-click or Control-click `Install.command`, choose **Open**, then choose **Open** again. The script clears the download quarantine itself. |
-| macOS keeps asking to approve `python3` or bundled libraries | Rerun `Install.command` from the unzipped folder. It clears the quarantine with `xattr -dr com.apple.quarantine`. If you moved files out of the folder, unzip the release again and keep the whole folder together. |
+| macOS keeps asking to approve `python3` or bundled libraries | Rerun `Install.command` from the 2.1.3 folder. It prints a command that starts through `launch_macos.sh`, which clears the quarantine before Python starts. If Freebuff still has the old command, replace it with the new one. You can also clear the flag in Terminal: `xattr -dr com.apple.quarantine "<folder>"`. |
+| Apple could not verify `python3.13` is free of malware | Use the 2.1.3 download and add the command from its `Install.command`. That command starts with `/bin/bash` and clears the quarantine first. Or open System Settings → Privacy & Security, scroll down, and choose **Open Anyway**. |
 | Setup says the bundled Python runtime is missing or incomplete | Download the release again, unzip the whole folder, and do not move files out of `runtime/`. |
 | The bundled download won't start on this Mac | Check your chip in **About This Mac** and download the build for it: Apple Silicon or Intel. |
 | Buffy sees only the original seven tools or misses `desktop_status` | Check that you added a **This computer** connector. Disable the old entry, rerun setup, and use the newly printed command. |
@@ -339,7 +346,7 @@ Use `--arch x86_64` with an Intel Python runtime to build the Intel download. Ou
 
 Without `--python`, `build_release.py` downloads the latest Python 3.13 runtime for the chosen chip, cross-installs the macOS wheels with pip, and builds the ZIP. This works on Linux and macOS. On Windows use WSL. Cross-builds need Python 3.13 with pip and the `zip` command.
 
-The [release workflow](.github/workflows/release.yml) builds both chip types on `ubuntu-latest` when you push a tag such as `v2.1.0` and attaches both ZIPs to the release. GitHub's hosted macOS runners were short of capacity in December 2026, so the builds do not wait for them. A separate optional job runs the macOS tests with the bundled runtime on `macos-15`; use **Re-run failed jobs** if it is skipped or cancelled because no runner was free. The ZIPs are not signed or notarized, so macOS asks users to right-click → **Open** `Install.command` the first time. `Install.command` then clears the download quarantine for the folder, which stops later prompts for the bundled Python and its libraries. Intel ZIPs cross-built on Linux contain the x86_64 runtime and wheels, but they have not been run on an Intel Mac.
+The [release workflow](.github/workflows/release.yml) builds both chip types on `ubuntu-latest` when you push a tag such as `v2.1.0` and attaches both ZIPs to the release. GitHub's hosted macOS runners were short of capacity in December 2026, so the builds do not wait for them. A separate optional job runs the macOS tests with the bundled runtime on `macos-15`; use **Re-run failed jobs** if it is skipped or cancelled because no runner was free. The ZIPs are not signed or notarized, so macOS asks users to right-click → **Open** `Install.command` the first time. `Install.command` prints a command that starts through `launch_macos.sh`, which clears the download quarantine for the folder before the bundled Python starts, so later prompts for `python3.13` and its libraries do not appear. Intel ZIPs cross-built on Linux contain the x86_64 runtime and wheels, but they have not been run on an Intel Mac.
 
 ### CLI flags
 
