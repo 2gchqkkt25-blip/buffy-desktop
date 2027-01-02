@@ -117,6 +117,33 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(found['bundle_id'], 'com.example.freebuff')
         self.assertEqual(found['name'], 'Freebuff Desktop')
 
+    def test_find_app_prefers_freebuff_name(self):
+        with TemporaryDirectory() as folder:
+            for name, bundle in (('Freebuff.app', 'com.example.real'),
+                                 ('Freebuff Desktop.app', 'com.example.other')):
+                app = Path(folder) / name
+                (app / 'Contents').mkdir(parents=True)
+                (app / 'Contents' / 'Info.plist').write_bytes(
+                    b'<?xml version="1.0" encoding="UTF-8"?>\n'
+                    b'<plist version="1.0"><dict><key>CFBundleIdentifier</key>'
+                    b'<string>' + bundle.encode() + b'</string>'
+                    b'<key>CFBundleDisplayName</key><string>Freebuff</string>'
+                    b'</dict></plist>\n')
+            found = permissions.find_app([Path(folder)], use_spotlight=False)
+        self.assertEqual(found['bundle_id'], 'com.example.real')
+        self.assertEqual(found['path'], str(Path(folder) / 'Freebuff.app'))
+
+    def test_app_names_use_freebuff(self):
+        self.assertEqual(permissions.APP_NAME, 'Freebuff')
+        self.assertEqual(permissions.APP_FULL_NAME, 'Freebuff Desktop')
+        self.assertEqual(permissions.APP_FILENAMES[0], 'Freebuff.app')
+        for version in ((26, 6), (27, 2), (27, 3)):
+            step = permissions.accessibility_step(version)
+            steps = '\n'.join(step['how_to'])
+            self.assertIn('Freebuff', steps)
+            self.assertIn('already in the list', steps)
+            self.assertIn('Freebuff', step['after_check'])
+
 
 class FlowTests(unittest.TestCase):
     def test_already_allowed_skips_page(self):
@@ -151,8 +178,9 @@ class FlowTests(unittest.TestCase):
         self.assertIn('Accessibility: still missing', text)
         self.assertIn('Accessibility: allowed', text)
         self.assertIn('Freebuff Desktop', text)
+        self.assertIn('In Applications, the app is called Freebuff, not Freebuff Desktop.', text)
         self.assertIn('Click the "+" button', text)
-        self.assertIn('from Applications', text)
+        self.assertIn('In Applications, choose Freebuff, then click Open.', text)
         self.assertIn('Open', text)
 
     def test_macos_27_3_missing_uses_override_page_steps(self):
@@ -204,7 +232,7 @@ class FlowTests(unittest.TestCase):
         text = '\n'.join(lines)
         self.assertFalse(allowed)
         self.assertIn('Screen Recording: still missing', text)
-        self.assertIn('could not find Freebuff Desktop', text)
+        self.assertIn('could not find Freebuff in Applications', text)
         self.assertIn('Click the "+" button', text)
 
     def test_user_facing_words_are_plain(self):

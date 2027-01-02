@@ -9,7 +9,10 @@ macOS 27 renamed the Accessibility list:
   * macOS 27.0 to 27.2: Device Control and Data Access
   * macOS 27.3 and later: System & App Protection Override
 The Accessibility page on macOS 27.3 lists only screen readers and voice
-control apps, so Freebuff Desktop is not shown there.
+control apps, so Freebuff is not shown there.
+
+In Applications and in System Settings, the app is called Freebuff. Its full
+product name is Freebuff Desktop, but the file in Applications is Freebuff.app.
 """
 
 import platform
@@ -19,8 +22,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-APP_NAME = 'Freebuff Desktop'
-APP_FILENAMES = ('Freebuff Desktop.app', 'Freebuff.app')
+APP_NAME = 'Freebuff'
+APP_FULL_NAME = 'Freebuff Desktop'
+APP_FILENAMES = ('Freebuff.app', 'Freebuff Desktop.app')
 
 ACCESSIBILITY_PAGE = 'System Settings > Privacy & Security > Accessibility'
 ACCESSIBILITY_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
@@ -33,11 +37,12 @@ ACCESSIBILITY = {
     'url': ACCESSIBILITY_URL,
     'note': '',
     'how_to': (
+        'If Freebuff is already in the list and its switch is on, this step is done. Do not add it again.',
         'Click the "+" button below the list. Enter your password if asked.',
-        'Choose Freebuff Desktop from Applications, then click Open.',
-        'Turn on the switch next to Freebuff Desktop.',
+        'In Applications, choose Freebuff, then click Open.',
+        'Turn on the switch next to Freebuff.',
     ),
-    'after_check': 'Turn on the switch next to: Freebuff Desktop',
+    'after_check': 'Turn on the switch next to: Freebuff',
 }
 
 SCREEN_RECORDING = {
@@ -48,11 +53,12 @@ SCREEN_RECORDING = {
     'url': 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
     'note': 'On macOS 27 this page is called Screen & System Audio Recording.',
     'how_to': (
+        'If Freebuff is already in the list and its switch is on, this step is done. Do not add it again.',
         'Click the "+" button below the list. Enter your password if asked.',
-        'Choose Freebuff Desktop from Applications, then click Open.',
-        'Turn on the switch next to Freebuff Desktop.',
+        'In Applications, choose Freebuff, then click Open.',
+        'Turn on the switch next to Freebuff.',
     ),
-    'after_check': 'Turn on the switch next to: Freebuff Desktop',
+    'after_check': 'Turn on the switch next to: Freebuff',
 }
 
 REMOTE_NOTE = (
@@ -99,20 +105,24 @@ def accessibility_step(version=None):
             'note': (
                 'On macOS 27.3, this list has a new name: System & App Protection Override.\n'
                 'The page called Accessibility now lists only screen readers and voice\n'
-                'control apps. Freebuff Desktop is not on that page.'
+                'control apps. Freebuff is not on that page.\n'
+                'In Applications, the app is called Freebuff, not Freebuff Desktop.'
             ),
             'how_to': (
-                'Click the "+" button below the list. If Freebuff Desktop is already in the '
-                'list, select it instead.',
-                'Choose Freebuff Desktop from Applications, then click Open.',
-                'Click "Override System Protections". This lets Freebuff Desktop control all '
+                'If Freebuff is already in the list with access turned on, this step is done. '
+                'Do not add it again.',
+                'Click the "+" button below the list. If Freebuff is already in the list, select it '
+                'instead.',
+                'In Applications, choose Freebuff, then click Open.',
+                'Click "Override System Protections". This lets Freebuff control all '
                 'your apps. Select it only if you trust this app.',
                 'Click OK on each warning, then click "Allow System & App Protection Override".',
                 'Enter your Mac password, then click "Modify Settings".',
             ),
             'after_check': (
-                'Check that Freebuff Desktop is in the System & App Protection Override list,\n'
-                'with access turned on. If it is not listed, click "+" and add it.'
+                'Check that Freebuff is in the System & App Protection Override list,\n'
+                'with access turned on. If it is not listed, click "+" and add Freebuff from '
+                'Applications.'
             ),
         }
     if version >= (27, 0):
@@ -125,10 +135,11 @@ def accessibility_step(version=None):
             'note': (
                 'On macOS 27, this list has a new name: Device Control and Data Access.\n'
                 'The Accessibility page in the sidebar is for people with disabilities and\n'
-                'does not list apps.'
+                'does not list apps.\n'
+                'In Applications, the app is called Freebuff, not Freebuff Desktop.'
             ),
             'how_to': ACCESSIBILITY['how_to'],
-            'after_check': 'Turn on the switch next to: Freebuff Desktop',
+            'after_check': 'Turn on the switch next to: Freebuff',
         }
     return dict(ACCESSIBILITY)
 
@@ -146,7 +157,7 @@ def screen_recording_step(version=None):
             'url': SCREEN_RECORDING['url'],
             'note': 'On macOS 27, this page is called Screen & System Audio Recording.',
             'how_to': SCREEN_RECORDING['how_to'],
-            'after_check': 'Turn on the switch next to: Freebuff Desktop',
+            'after_check': 'Turn on the switch next to: Freebuff',
         }
     return dict(SCREEN_RECORDING)
 
@@ -254,8 +265,9 @@ def show_app_name(out=print):
     out('')
     out('    Allow this app:')
     out('    +--------------------------------------+')
-    out('    |           Freebuff Desktop           |')
+    out('    |               Freebuff               |')
     out('    +--------------------------------------+')
+    out('    In Applications, the app is called Freebuff, not Freebuff Desktop.')
     out('')
 
 
@@ -266,8 +278,9 @@ def guide_for_missing(step, app, out=print):
     out(f"If System Settings opens a different page, click Privacy & Security in the sidebar, then click {step['pane']}.")
     show_app_name(out)
     if app is None:
-        out('I could not find Freebuff Desktop in Applications on this Mac.')
-        out('If Freebuff Desktop is on another Mac (for example, the Mac mini),')
+        out('I could not find Freebuff in Applications on this Mac.')
+        out('Freebuff Desktop is the full product name. Look for Freebuff in Applications.')
+        out('If Freebuff is on another Mac (for example, the Mac mini),')
         out('do the change on that Mac.')
         out('')
     out(f'Steps for {APP_NAME}:')
@@ -310,7 +323,10 @@ def wait_for_allowed(step, app, *, state_fn=None, open_fn=None, ask=input, out=p
         out(step['after_check'])
         out(f'If System Settings is not on {step["pane"]}:')
         out(f'  Click Privacy & Security in the sidebar, then click {step["pane"]}.')
-        out(f'If {APP_NAME} is not in the list, click "+" and add it from Applications.')
+        out(f'If {APP_NAME} is not in the list, click "+" and add {APP_NAME} from Applications.')
+        out(f'If {APP_NAME} is already in the list with its switch on, do not add it again.')
+        out('The permission is already allowed. Type s and Enter to move on, then quit and reopen '
+            f'{APP_FULL_NAME}.')
         out('')
 
 
@@ -330,6 +346,9 @@ def main(out=print, ask=input):
         out(f"--- Step {index} of 2: {step['label']} ---")
         allowed = wait_for_allowed(step, app, ask=ask, out=out)
         results.append((step['label'], allowed))
+        out('')
+    if app is None:
+        out('Tip: in Applications the app is called Freebuff. Freebuff Desktop is the full product name.')
         out('')
     out('Permission check finished:')
     for label, allowed in results:
